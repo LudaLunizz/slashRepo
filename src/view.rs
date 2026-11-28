@@ -13,6 +13,8 @@ pub const SORT_LABELS: [&str; 3] = ["My order", "Most stars", "Most forks"];
 pub const ADD_HINT: &str = "Add a repo: owner/name, or a GitHub, GitLab or Codeberg link";
 pub const BAD_REPO: &str =
     "Type owner/name (GitHub), gitlab.com/group/project, codeberg.org/owner/repo, or paste a link";
+/// Under "+ New tab" when the name cannot be a tab (see config::tab_name).
+pub const BAD_TAB: &str = "A tab name cannot be empty or hold [ ] or #";
 pub const NO_REPOS: &str = "No repos in this tab yet. Add one above.";
 pub const NO_TABS: &str = "No tabs yet: make one with “+ New tab”.";
 pub const CHECKING: &str = "checking…";

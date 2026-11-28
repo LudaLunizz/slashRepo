@@ -100,6 +100,8 @@ struct App {
     /// tab whose add field holds something that is not a repo
     bad_entry: Option<String>,
     new_tab: String,
+    /// Enter was pressed on a name that cannot be a tab: say why under the field
+    bad_tab: bool,
     /// (tab, its repo count) waiting for "Remove the tab?"
     confirm: Option<(String, usize)>,
     error: Option<String>,
@@ -136,6 +138,7 @@ impl App {
             entry: HashMap::new(),
             bad_entry: None,
             new_tab: String::new(),
+            bad_tab: false,
             confirm: None,
             error: None,
             unfolded: HashSet::new(),
@@ -261,13 +264,25 @@ impl App {
                 if ui.memory(|m| m.focused().is_none()) {
                     field.request_focus();
                 }
-                if field.lost_focus()
-                    && ui.input(|i| i.key_pressed(egui::Key::Enter))
-                    && let Some(name) = config::tab_name(&self.new_tab)
-                {
-                    act.push(Action::NewTab(name));
-                    self.new_tab.clear();
-                    ui.close();
+                if field.changed() {
+                    self.bad_tab = false;
+                }
+                if field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                    match config::tab_name(&self.new_tab) {
+                        Some(name) => {
+                            act.push(Action::NewTab(name));
+                            self.new_tab.clear();
+                            self.bad_tab = false;
+                            ui.close();
+                        }
+                        None => {
+                            self.bad_tab = true;
+                            field.request_focus();
+                        }
+                    }
+                }
+                if self.bad_tab {
+                    ui.colored_label(colour(Light::Red), view::BAD_TAB);
                 }
             });
         });

@@ -47,13 +47,14 @@ pub const AGENTS: [Agent; 5] = [
         old_file: None,
         install: claude,
     },
-    // the command runs repo-status itself (0 tokens)
+    // the command runs repo-status itself (0 tokens). opencode's config is under
+    // $XDG_CONFIG_HOME/opencode when that is set, like our repos file
     Agent {
         name: "opencode",
-        found: |h| h.join(".config/opencode").is_dir() || has("opencode"),
-        file: |h| h.join(".config/opencode/commands/repo.md"),
+        found: |h| opencode_dir(h).is_dir() || has("opencode"),
+        file: |h| opencode_dir(h).join("commands/repo.md"),
         // up to 0.6.1 (opencode reads both `command/` and `commands/`; the second is the current name)
-        old_file: Some(|h| h.join(".config/opencode/command/repo.md")),
+        old_file: Some(|h| opencode_dir(h).join("command/repo.md")),
         install: |h, bin| own_file(h, bin, 1, "/repo"),
     },
     // the command runs repo-status itself (asks once before it runs a shell command)
@@ -84,6 +85,11 @@ pub const AGENTS: [Agent; 5] = [
         install: |h, bin| own_file(h, bin, 4, "/repo"),
     },
 ];
+
+/// opencode's config folder ($XDG_CONFIG_HOME/opencode, default ~/.config/opencode).
+fn opencode_dir(h: &Path) -> PathBuf {
+    crate::config::config_home(h).join("opencode")
+}
 
 /// The command `install` puts in the Claude Code hook.
 pub fn hook_command(bin: &Path) -> String {
@@ -204,7 +210,8 @@ mod tests {
         let bin = Path::new("/h/.local/bin/repo-status");
         let files: Vec<PathBuf> = AGENTS.iter().map(|a| (a.file)(h)).collect();
         for (i, f) in files.iter().enumerate() {
-            assert!(f.starts_with(h));
+            // opencode follows XDG_CONFIG_HOME, which may lie outside the home
+            assert!(f.starts_with(h) || f.starts_with(crate::config::config_home(h)), "{}", f.display());
             assert!(!files[..i].contains(f), "two agents share {}", f.display());
             assert!(is_ours(&text(i, bin)), "{}'s file must call repo-status", AGENTS[i].name);
         }

@@ -593,10 +593,22 @@ fn activate(app: &gtk::Application, shown: &RefCell<Weak<Ui>>) {
         .hscrollbar_policy(gtk::PolicyType::External)
         .build();
     let new_tab = gtk::Entry::builder().placeholder_text("Tab name, then Enter").build();
+    // a name that cannot be a tab says why here, instead of Enter doing nothing
+    let new_tab_msg = gtk::Label::builder()
+        .label(view::BAD_TAB)
+        .xalign(0.0)
+        .wrap(true)
+        .max_width_chars(28)
+        .visible(false)
+        .css_classes(["sr-error"])
+        .build();
+    let new_tab_box = vbox(6);
+    new_tab_box.append(&new_tab);
+    new_tab_box.append(&new_tab_msg);
     let new_tab_btn = gtk::MenuButton::builder()
         .label("+ New tab")
         .has_frame(false)
-        .popover(&gtk::Popover::builder().child(&new_tab).build())
+        .popover(&gtk::Popover::builder().child(&new_tab_box).build())
         .build();
     if let Some(b) = new_tab_btn.first_child() {
         b.add_css_class("sr-btn");
@@ -721,8 +733,14 @@ fn activate(app: &gtk::Application, shown: &RefCell<Weak<Ui>>) {
     });
 
     let w = Rc::downgrade(&ui);
+    let msg = new_tab_msg.clone();
+    new_tab.connect_changed(move |_| msg.set_visible(false));
     new_tab.connect_activate(move |e| {
-        let (Some(ui), Some(name)) = (w.upgrade(), config::tab_name(&e.text())) else { return };
+        let Some(ui) = w.upgrade() else { return };
+        let Some(name) = config::tab_name(&e.text()) else {
+            new_tab_msg.set_visible(true);
+            return;
+        };
         e.set_text("");
         new_tab_btn.popdown();
         let n = name.clone();
