@@ -6,6 +6,9 @@ use super::{ForgeError, Id, Login, Name, Net, Res, parse, quote};
 use crate::config::CODEBERG;
 use crate::report::{CheckState, Fetched, Issue, Pr, Release};
 
+/// The check word of a PR whose status call failed.
+const NOT_READ: &str = "not read";
+
 fn yes() -> bool {
     true
 }
@@ -125,9 +128,11 @@ pub(super) fn fetch(net: &dyn Net, full: &str) -> Res<Fetched> {
         (vec![], None)
     };
     let pr_total = pull_head.unwrap_or(0).max(pulls.len() as u64);
-    // the list has no check state: one small call per PR, 4 at a time
-    let pr_ci = crate::par_map(&pulls, 4, |p| if p.draft { Ok(CheckState::NoChecks) } else { ci(&p.head.sha) });
-    let pr_ci = pr_ci.into_iter().collect::<Res<Vec<_>>>()?;
+    // the list has no check state: one small call per PR, 4 at a time. One that fails costs only
+    // that PR's checks ("not read"), not the whole card
+    let pr_ci = crate::par_map(&pulls, 4, |p| {
+        if p.draft { CheckState::NoChecks } else { ci(&p.head.sha).unwrap_or_else(|_| CheckState::unknown(NOT_READ)) }
+    });
     Ok(Fetched {
         url: r.html_url,
         pushed: r.updated_at.unwrap_or_default(),
@@ -223,6 +228,29 @@ mod tests {
         let sent = net.sent.lock().unwrap();
         assert!(!sent.is_empty() && sent.iter().all(|(_, a)| a.as_deref() == Some("token cb")), "{sent:?}");
         assert_eq!(card.summary_lines()[1].1.as_deref(), Some("https://codeberg.org/o/r/pulls/6"));
+    }
+
+    /// Like codeberg_answer, but the one PR's status call answers 500.
+    struct Fails;
+    impl crate::forge::Net for Fails {
+        fn gh(&self, _: &[&str]) -> Res<serde_json::Value> {
+            unreachable!()
+        }
+        fn http(&self, url: &str, _: Option<&str>, _: Option<&serde_json::Value>) -> Res<Reply> {
+            if url.ends_with("/commits/abc/status") {
+                return Err(ForgeError::Refused(format!("HTTP 500 from {url}")));
+            }
+            Ok(codeberg_answer(url))
+        }
+    }
+
+    #[test]
+    fn one_unreadable_pull_request_status_keeps_the_card() {
+        let card = check_with(&Fails, "codeberg.org/o/r");
+        let ok = card.ok().expect("the card stays");
+        assert_eq!((&ok.ci, ok.stars, ok.prs.len()), (&CheckState::Passed, 3, 1));
+        assert_eq!(ok.prs[0].ci, CheckState::Unknown("not read".into()));
+        assert_eq!(card.summary_lines()[1].0, "PR #6 fix  [checks not read, by x]");
     }
 
     #[test]

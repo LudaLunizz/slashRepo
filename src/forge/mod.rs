@@ -31,6 +31,8 @@ pub enum ForgeError {
     Unreachable(String),
     /// an answer of a shape this program does not read
     BadAnswer(String),
+    /// the forge's rate limit is used up (GitHub 403/429 "rate limit", GitLab/Codeberg 429)
+    RateLimited(String),
     /// the forge (or `gh`) said no for another reason; its own words
     Refused(String),
     /// the check itself crashed (a bug here, not at the forge)
@@ -45,6 +47,7 @@ impl fmt::Display for ForgeError {
             ForgeError::Auth(m) => write!(f, "access refused: {m}"),
             ForgeError::NotFound(m) | ForgeError::Refused(m) => f.write_str(m),
             ForgeError::Unreachable(m) => write!(f, "no answer: {m}"),
+            ForgeError::RateLimited(m) => write!(f, "rate limit reached: {m}"),
             ForgeError::BadAnswer(m) => write!(f, "unexpected answer: {m}"),
             ForgeError::Internal => f.write_str("internal error while reading the answer"),
         }
@@ -63,6 +66,13 @@ impl ForgeError {
             }
             (ForgeError::Unreachable(_), Forge::GitHub) => "check the network and that `gh` is installed, then Refresh",
             (ForgeError::Unreachable(_), _) => "check the network, then Refresh",
+            (ForgeError::RateLimited(_), Forge::GitHub) => "wait a few minutes (at most an hour), then Refresh",
+            (ForgeError::RateLimited(_), Forge::GitLab) => {
+                "wait a few minutes, then Refresh; a GITLAB_TOKEN raises the limit"
+            }
+            (ForgeError::RateLimited(_), Forge::Codeberg) => {
+                "wait a few minutes, then Refresh; a CODEBERG_TOKEN raises the limit"
+            }
             (ForgeError::BadAnswer(_), _) => "the forge changed its answer: please report this to slashRepo",
             (ForgeError::Internal, _) => "press Refresh to try again",
             (_, Forge::GitHub) => "gh call failed: check `gh auth status`",
@@ -150,7 +160,10 @@ const GH_TIMEOUT: Duration = Duration::from_secs(60);
 fn gh_error(stderr: &str) -> ForgeError {
     let msg = if stderr.is_empty() { "gh failed".to_string() } else { stderr.to_string() };
     let low = stderr.to_lowercase();
-    if low.contains("http 401") || low.contains("http 403") || low.contains("gh auth login") {
+    // before the 403 test: GitHub answers a used-up rate limit with "HTTP 403: API rate limit exceeded"
+    if low.contains("rate limit") || low.contains("http 429") {
+        ForgeError::RateLimited(msg)
+    } else if low.contains("http 401") || low.contains("http 403") || low.contains("gh auth login") {
         ForgeError::Auth(msg)
     } else if low.contains("could not resolve to a repository") || low.contains("http 404") {
         ForgeError::NotFound(msg)
@@ -162,6 +175,7 @@ fn gh_error(stderr: &str) -> ForgeError {
 fn ureq_error(url: &str, e: ureq::Error) -> ForgeError {
     match e {
         ureq::Error::StatusCode(c @ (401 | 403)) => ForgeError::Auth(format!("HTTP {c} from {url}")),
+        ureq::Error::StatusCode(429) => ForgeError::RateLimited(format!("HTTP 429 from {url}")),
         ureq::Error::StatusCode(404) => ForgeError::NotFound(format!("not found: {url}")),
         ureq::Error::StatusCode(c) => ForgeError::Refused(format!("HTTP {c} from {url}")),
         e => ForgeError::Unreachable(e.to_string()),
@@ -316,6 +330,16 @@ mod tests {
             ForgeError::NotFound(_)
         ));
         assert_eq!(gh_error(""), ForgeError::Refused("gh failed".into()));
+        // a used-up rate limit is no login problem, although GitHub says 403
+        for said in ["HTTP 403: API rate limit exceeded for user ID 1.", "GraphQL: API rate limit exceeded", "HTTP 429"]
+        {
+            assert!(matches!(gh_error(said), ForgeError::RateLimited(_)), "{said}");
+        }
+        assert_eq!(
+            ForgeError::RateLimited("x".into()).fix(Forge::GitHub),
+            "wait a few minutes (at most an hour), then Refresh"
+        );
+        assert!(matches!(ureq_error("u", ureq::Error::StatusCode(429)), ForgeError::RateLimited(_)));
         assert_eq!(ForgeError::Auth("x".into()).fix(Forge::GitHub), "run `gh auth login`, or check `gh auth status`");
         assert_eq!(ForgeError::Auth("x".into()).to_string(), "access refused: x");
     }

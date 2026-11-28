@@ -10,7 +10,7 @@ const GITHUB_QUERY: &str = "query($o:String!,$n:String!){ repository(owner:$o,na
   defaultBranchRef{ name target{ ... on Commit{ statusCheckRollup{state} } } }
   releases(first:10, orderBy:{field:CREATED_AT, direction:DESC}){ nodes{tagName publishedAt isPrerelease isDraft} }
   issues(states:OPEN, first:30, orderBy:{field:CREATED_AT, direction:DESC}){ totalCount nodes{number title url createdAt labels(first:3){nodes{name}}} }
-  pullRequests(states:OPEN, first:30){ totalCount nodes{number title url isDraft reviewDecision author{login}
+  pullRequests(states:OPEN, first:30, orderBy:{field:CREATED_AT, direction:DESC}){ totalCount nodes{number title url isDraft reviewDecision author{login}
     commits(last:1){nodes{commit{statusCheckRollup{state}}}} } }
   vulnerabilityAlerts(states:OPEN){totalCount}
 }}";
@@ -259,6 +259,17 @@ mod tests {
         }
         assert_eq!(card.light(), Light::Red);
         assert_eq!(card.todo, ["the forge changed its answer: please report this to slashRepo"]);
+    }
+
+    #[test]
+    fn pull_requests_and_issues_are_both_asked_newest_first() {
+        // without an order GitHub lists PRs oldest first: the newest would be cut off after 30
+        let newest = "orderBy:{field:CREATED_AT, direction:DESC}";
+        for list in ["issues(states:OPEN", "pullRequests(states:OPEN"] {
+            let at = GITHUB_QUERY.find(list).unwrap();
+            let args = &GITHUB_QUERY[at..at + GITHUB_QUERY[at..].find(')').unwrap() + 1];
+            assert!(args.contains(newest), "{args}");
+        }
     }
 
     #[test]
