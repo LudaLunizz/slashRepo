@@ -9,7 +9,7 @@ use crate::report::{CheckState, Fetched, Issue, Pr, Release};
 
 const GITLAB_QUERY: &str = "query($p:ID!){ project(fullPath:$p){
   webUrl lastActivityAt starCount forksCount visibility repository{rootRef}
-  releases(first:1, sort:RELEASED_AT_DESC){ nodes{tagName releasedAt upcomingRelease} }
+  releases(first:5, sort:RELEASED_AT_DESC){ nodes{tagName releasedAt upcomingRelease} }
   issues(state:opened, first:30, sort:CREATED_DESC){ count nodes{iid title webUrl createdAt labels(first:3){nodes{title}}} }
   mergeRequests(state:opened, first:30){ count nodes{iid title webUrl draft author{username} headPipeline{status}} }
 }}";
@@ -56,6 +56,7 @@ struct GlRepository {
 struct GlRelease {
     tag_name: String,
     released_at: Option<String>,
+    /// released_at lies in the future: not out yet (sorts first by date)
     upcoming_release: bool,
 }
 
@@ -158,7 +159,8 @@ pub(super) fn fetch(net: &dyn Net, full: &str) -> Res<Fetched> {
             Err(e) => return Err(e),
         };
     let pr_total = r.merge_requests.count.max(r.merge_requests.nodes.len() as u64);
-    let rel = r.releases.nodes.into_iter().next();
+    // the newest release that is out: an upcoming one is not, like a GitHub draft
+    let rel = r.releases.nodes.into_iter().find(|x| !x.upcoming_release);
     let unreleased = rel.as_ref().and_then(|rel| {
         let p = format!(
             "v4/projects/{pid}/repository/compare?straight=true&from={}&to={}",
@@ -179,7 +181,8 @@ pub(super) fn fetch(net: &dyn Net, full: &str) -> Res<Fetched> {
         release: rel.map(|x| Release {
             tag: x.tag_name,
             when: x.released_at.unwrap_or_default(),
-            pre: x.upcoming_release,
+            // GitLab has no pre-release flag
+            pre: false,
         }),
         prs: r
             .merge_requests
@@ -226,7 +229,8 @@ mod tests {
             return reply(json!({"data": {"project": {
                 "webUrl": "https://gitlab.com/g/p", "lastActivityAt": "2026-01-01T00:00:00Z", "starCount": 7,
                 "forksCount": 2, "visibility": "internal", "repository": {"rootRef": "main"},
-                "releases": {"nodes": [{"tagName": "v1", "releasedAt": "2026-01-01T00:00:00Z", "upcomingRelease": false}]},
+                "releases": {"nodes": [{"tagName": "v2", "releasedAt": "2099-01-01T00:00:00Z", "upcomingRelease": true},
+                    {"tagName": "v1", "releasedAt": "2026-01-01T00:00:00Z", "upcomingRelease": false}]},
                 "issues": {"count": 1, "nodes": [{"iid": "4", "title": "bug", "webUrl": "https://gitlab.com/g/p/-/issues/4",
                     "createdAt": "2026-01-01T00:00:00.123Z", "labels": {"nodes": [{"title": "bug"}]}}]},
                 "mergeRequests": {"count": 31, "nodes": [{"iid": "9", "title": "fix", "webUrl": "https://gitlab.com/g/p/-/merge_requests/9",
@@ -235,6 +239,8 @@ mod tests {
         if url.contains("/pipelines") {
             return reply(json!([{"status": "success"}]));
         }
+        // only the compare from the release that is out is answered with commits
+        assert!(url.contains("from=v1&"), "{url}");
         reply(json!({"commits": [{}, {}]}))
     }
 
@@ -244,6 +250,8 @@ mod tests {
         let card = check_with(&net, "gitlab.com/g/p");
         let ok = card.ok().unwrap();
         assert_eq!((&ok.ci, ok.stars, ok.unreleased, ok.private), (&CheckState::Passed, 7, Some(2), true));
+        // the upcoming v2 is skipped, and nothing is called a pre-release
+        assert_eq!(ok.release.as_ref().map(|r| (r.tag.as_str(), r.pre)), Some(("v1", false)));
         assert!(card.todo.contains(&"MR !9 has failing checks".to_string()), "{:?}", card.todo);
         assert!(card.todo.contains(&"2 commit(s) on main since v1: release when ready".to_string()));
         assert_eq!(
