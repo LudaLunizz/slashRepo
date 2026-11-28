@@ -123,9 +123,32 @@ fn removing_what_is_not_there_says_so() {
     assert_eq!(out.status.code(), Some(1), "{out:?}");
     assert!(err(&out).contains("the tabs are: My repos, Work"), "{out:?}");
     assert_eq!(read(&cfg), text, "nothing may change");
+    // --sort on a tab that is not there: no new empty tab for a typo
+    let out = h.run(&["--sort", "Wrok", "stars"], None, &[]);
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    assert!(err(&out).contains("no tab \"Wrok\"; the tabs are: My repos, Work"), "{out:?}");
+    assert_eq!(read(&cfg), text, "nothing may change");
     // the real thing still works (any capitals)
     assert!(h.run(&["--remove", "ST/X", "Work"], None, &[]).status.success());
     assert_eq!(read(&cfg), "me/a # mine\n[Work]\n");
+    // "My repos" is always a tab, as in the window
+    assert!(h.run(&["--sort", "My repos", "forks"], None, &[]).status.success());
+    assert_eq!(read(&cfg), "sort = forks\nme/a # mine\n[Work]\n");
+}
+
+#[test]
+fn an_edit_that_changes_nothing_makes_no_repos_file() {
+    // no repos file: the list is `gh repo list` (no gh here, so empty). A failed --remove must not
+    // write that answer down as the list for good
+    let h = TempHome::new("no-file");
+    let out = h.run(&["--remove", "me/typo"], None, &[]);
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    assert!(!h.path(CONFIG).exists(), "{}", read(&h.path(CONFIG)));
+    assert_eq!(h.run(&["--remove-tab", "Typo"], None, &[]).status.code(), Some(1));
+    assert!(!h.path(CONFIG).exists());
+    // a real change still makes the file
+    assert!(h.run(&["--add", "me/a"], None, &[]).status.success());
+    assert!(h.path(CONFIG).exists());
 }
 
 #[test]
@@ -395,6 +418,23 @@ fn install_moves_our_old_opencode_command_and_keeps_the_users_own() {
     std::fs::write(h.path(".config/opencode/command/repo.md"), "# mine\n").unwrap();
     assert!(h.run(&["install"], None, &[]).status.success());
     assert_eq!(read(&h.path(".config/opencode/command/repo.md")), "# mine\n");
+}
+
+#[cfg(unix)]
+#[test]
+fn opencode_follows_xdg_config_home() {
+    let h = TempHome::new("install-opencode-xdg");
+    let xdg = h.path("cfg");
+    std::fs::create_dir_all(xdg.join("opencode")).unwrap();
+    let env = [("XDG_CONFIG_HOME", xdg.as_path())];
+    let out = h.run(&["install"], None, &env);
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert!(String::from_utf8_lossy(&out.stdout).contains("opencode: /repo"), "{:?}", out.stdout);
+    assert!(read(&xdg.join("opencode/commands/repo.md")).contains("repo-status"));
+    assert!(!h.path(".config/opencode").exists(), "nothing in a folder opencode does not read");
+    // uninstall looks in the same place
+    assert!(h.run(&["uninstall"], None, &env).status.success());
+    assert!(!xdg.join("opencode/commands/repo.md").exists());
 }
 
 #[test]

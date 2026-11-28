@@ -331,7 +331,22 @@ fn main() -> ExitCode {
             }
         }
         ["--sort", tab, sort] => match (tab_name(tab), Sort::parse(sort)) {
-            (Some(tab), Some(sort)) => edited(config::edit(|l| config::set_sort(l, &tab, sort))),
+            (Some(tab), Some(sort)) => {
+                // a typo must not make a new, empty tab ("My repos" is always there, as in the window)
+                let mut names = None;
+                let r = config::edit(|l| {
+                    let tabs = config::parse(l);
+                    if tab != DEFAULT_TAB && !tabs.iter().any(|t| t.name == tab) {
+                        names = Some(tabs.into_iter().map(|t| t.name).collect::<Vec<_>>());
+                        return l.to_vec();
+                    }
+                    config::set_sort(l, &tab, sort)
+                });
+                match names {
+                    Some(names) if r.is_ok() => fail(&format!("no tab \"{tab}\"; the tabs are: {}", names.join(", "))),
+                    _ => edited(r),
+                }
+            }
             _ => misuse(&usage()),
         },
         _ => misuse(&usage()),

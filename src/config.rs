@@ -76,7 +76,9 @@ fn entries(lines: &[String]) -> Vec<Entry> {
         } else if line.is_empty() {
             (Kind::Blank, String::new())
         } else {
-            (Kind::Repo, line.to_string())
+            // a link, a clone address or a capitalised host written by hand reads as the repo it
+            // names, the same as through --add; a line that is no repo stays as it is (error card)
+            (Kind::Repo, repo_name(line).unwrap_or_else(|| line.to_string()))
         };
         out.push(Entry { line: i, tab: tab.clone(), kind, value });
     }
@@ -242,14 +244,20 @@ fn keep(lines: &[String], drop: &[usize]) -> Vec<String> {
     lines.iter().enumerate().filter(|(i, _)| !drop.contains(i)).map(|(_, l)| l.clone()).collect()
 }
 
-/// Swap repo's line with the repo above (step -1) or below (+1) it in the same tab.
+/// Swap repo's line with the repo above (step -1) or below (+1) it in the same tab. Only the
+/// first line of each repo counts, as in parse(): a second copy is not a place to move to.
 pub fn move_repo(lines: &[String], repo: &str, tab: &str, step: isize) -> Vec<String> {
-    let rows: Vec<usize> =
-        entries(lines).into_iter().filter(|e| e.tab == tab && e.kind == Kind::Repo).map(|e| e.line).collect();
+    let mut seen = std::collections::HashSet::new();
+    let rows: Vec<(usize, String)> = entries(lines)
+        .into_iter()
+        .filter(|e| e.tab == tab && e.kind == Kind::Repo && seen.insert(e.value.to_ascii_lowercase()))
+        .map(|e| (e.line, e.value))
+        .collect();
     let mut out = lines.to_vec();
-    let Some(k) = rows.iter().position(|&i| content(&lines[i]).eq_ignore_ascii_case(repo)) else {
+    let Some(k) = rows.iter().position(|(_, v)| v.eq_ignore_ascii_case(repo)) else {
         return out;
     };
+    let rows: Vec<usize> = rows.into_iter().map(|(i, _)| i).collect();
     let Some(j) = k.checked_add_signed(step).filter(|&j| j < rows.len()) else {
         return out;
     };
@@ -388,8 +396,10 @@ pub fn edit(change: impl FnOnce(&[String]) -> Vec<String>) -> std::io::Result<()
         Err(e) => return Err(Error::new(e.kind(), format!("could not read it, left untouched ({e})"))),
     };
     let new = change(&lines);
-    if new == lines && path().exists() {
-        return Ok(()); // nothing changed: the file (and its time stamp) stays as it is
+    if new == lines {
+        // nothing changed: the file (and its time stamp) stays as it is, and a missing one stays
+        // missing, so a failed --remove does not freeze the `gh repo list` answer into a file
+        return Ok(());
     }
     crate::write_atomic_keep(&path(), new.concat().as_bytes(), 0o644)
 }
@@ -528,6 +538,35 @@ mod tests {
         assert_eq!(moved[..2], [old[1].clone(), old[0].clone()]);
         assert_eq!(move_repo(&old, "me/a", DEFAULT_TAB, -1), old);
         assert_eq!(move_repo(&old, "st/y", "ArtCraft", 1), old);
+    }
+
+    #[test]
+    fn hand_written_links_read_as_the_repo() {
+        let lines = v(&[
+            "https://github.com/o/r/issues/3\n",
+            "Codeberg.org/o/c # mine\n",
+            "git@gitlab.com:g/p.git\n",
+            "not a repo\n",
+        ]);
+        let t = parse(&lines);
+        assert_eq!(t[0].repos, v(&["o/r", "codeberg.org/o/c", "gitlab.com/g/p", "not a repo"]));
+        // found again by the name they stand for: removed, moved (the comment travels along)
+        assert_eq!(remove_repo(&lines, "o/r", None), lines[1..]);
+        let moved = move_repo(&lines, "codeberg.org/o/c", DEFAULT_TAB, -1);
+        assert_eq!(moved[..2], [lines[1].clone(), lines[0].clone()]);
+        // already there in another spelling: --add changes nothing
+        assert_eq!(add_repo(&lines, "O/R", DEFAULT_TAB), lines);
+    }
+
+    #[test]
+    fn a_repo_listed_twice_moves_past_the_next_one() {
+        let lines = v(&["me/a\n", "Me/A\n", "me/b\n"]);
+        assert_eq!(parse(&lines)[0].repos, v(&["me/a", "me/b"]));
+        // one press moves the card one place: past me/b, not onto its own copy
+        let low = |l: &[String]| parse(l)[0].repos.iter().map(|r| r.to_lowercase()).collect::<Vec<_>>();
+        assert_eq!(low(&move_repo(&lines, "me/a", DEFAULT_TAB, 1)), v(&["me/b", "me/a"]));
+        assert_eq!(low(&move_repo(&lines, "me/b", DEFAULT_TAB, -1)), v(&["me/b", "me/a"]));
+        assert_eq!(move_repo(&lines, "me/b", DEFAULT_TAB, 1), lines);
     }
 
     #[test]
