@@ -31,8 +31,9 @@ impl Sort {
         }
     }
 
+    /// `stars`, `Stars` and ` STARS ` are the same word.
     pub fn parse(s: &str) -> Option<Sort> {
-        Sort::ALL.into_iter().find(|x| x.as_str() == s)
+        Sort::ALL.into_iter().find(|x| x.as_str().eq_ignore_ascii_case(s.trim()))
     }
 }
 
@@ -64,14 +65,23 @@ fn content(raw: &str) -> &str {
 
 fn entries(lines: &[String]) -> Vec<Entry> {
     let mut tab = DEFAULT_TAB.to_string();
+    // the spellings seen so far: [Work] and [work] are one tab, named as the first one was
+    let mut spellings = vec![DEFAULT_TAB.to_string()];
     let mut out = Vec::with_capacity(lines.len());
     for (i, raw) in lines.iter().enumerate() {
         let line = content(raw);
         let (kind, value) = if line.starts_with('[') && line.ends_with(']') && line.len() >= 2 {
             let name = line[1..line.len() - 1].trim();
-            tab = if name.is_empty() { DEFAULT_TAB } else { name }.to_string();
+            let name = if name.is_empty() { DEFAULT_TAB } else { name };
+            tab = match spellings.iter().find(|s| s.eq_ignore_ascii_case(name)) {
+                Some(first) => first.clone(),
+                None => {
+                    spellings.push(name.to_string());
+                    name.to_string()
+                }
+            };
             (Kind::Tab, tab.clone())
-        } else if line.replace(' ', "").starts_with("sort=") {
+        } else if line.replace(' ', "").to_ascii_lowercase().starts_with("sort=") {
             (Kind::Sort, line.split_once('=').map_or("", |(_, v)| v).trim().to_string())
         } else if line.is_empty() {
             (Kind::Blank, String::new())
@@ -160,6 +170,11 @@ const CODEBERG_PAGES: [&str; 16] = [
 /// host/group/project for GitLab (gitlab.com/... or a link). A link to a page of the repo (an
 /// issue, a branch) is the repo; hosts are written in lower case. None if it is none of these.
 pub fn repo_name(text: &str) -> Option<String> {
+    // `.` and `..` match the name patterns but are paths, not names (Codeberg puts the name in a URL)
+    named(text).filter(|n| !n.split('/').any(|part| matches!(part, "." | "..")))
+}
+
+fn named(text: &str) -> Option<String> {
     let t = text.trim();
     let t = match SCP.captures(t) {
         Some(c) if !t.contains("://") => format!("{}/{}", &c[1], &c[2]),
@@ -204,7 +219,7 @@ pub fn tab_name(text: &str) -> Option<String> {
 
 pub fn add_tab(lines: &[String], tab: &str) -> Vec<String> {
     let mut out = lines.to_vec();
-    if parse(lines).iter().any(|t| t.name == tab) {
+    if parse(lines).iter().any(|t| t.name.eq_ignore_ascii_case(tab)) {
         return out;
     }
     if !out.is_empty() {
@@ -215,11 +230,15 @@ pub fn add_tab(lines: &[String], tab: &str) -> Vec<String> {
 }
 
 pub fn add_repo(lines: &[String], repo: &str, tab: &str) -> Vec<String> {
-    if parse(lines).iter().any(|t| t.name == tab && contains(&t.repos, repo)) {
+    if parse(lines).iter().any(|t| t.name.eq_ignore_ascii_case(tab) && contains(&t.repos, repo)) {
         return lines.to_vec();
     }
     let mut out = add_tab(lines, tab);
-    let end = entries(&out).iter().filter(|e| e.tab == tab && e.kind != Kind::Blank).map(|e| e.line).next_back();
+    let end = entries(&out)
+        .iter()
+        .filter(|e| e.tab.eq_ignore_ascii_case(tab) && e.kind != Kind::Blank)
+        .map(|e| e.line)
+        .next_back();
     let at = end.map_or(out.len(), |e| e + 1);
     out.insert(at, format!("{repo}\n"));
     out
@@ -229,14 +248,19 @@ pub fn add_repo(lines: &[String], repo: &str, tab: &str) -> Vec<String> {
 pub fn remove_repo(lines: &[String], repo: &str, tab: Option<&str>) -> Vec<String> {
     let drop: Vec<usize> = entries(lines)
         .into_iter()
-        .filter(|e| e.kind == Kind::Repo && e.value.eq_ignore_ascii_case(repo) && tab.is_none_or(|t| t == e.tab))
+        .filter(|e| {
+            e.kind == Kind::Repo
+                && e.value.eq_ignore_ascii_case(repo)
+                && tab.is_none_or(|t| t.eq_ignore_ascii_case(&e.tab))
+        })
         .map(|e| e.line)
         .collect();
     keep(lines, &drop)
 }
 
 pub fn remove_tab(lines: &[String], tab: &str) -> Vec<String> {
-    let drop: Vec<usize> = entries(lines).into_iter().filter(|e| e.tab == tab).map(|e| e.line).collect();
+    let drop: Vec<usize> =
+        entries(lines).into_iter().filter(|e| e.tab.eq_ignore_ascii_case(tab)).map(|e| e.line).collect();
     keep(lines, &drop)
 }
 
@@ -250,7 +274,9 @@ pub fn move_repo(lines: &[String], repo: &str, tab: &str, step: isize) -> Vec<St
     let mut seen = std::collections::HashSet::new();
     let rows: Vec<(usize, String)> = entries(lines)
         .into_iter()
-        .filter(|e| e.tab == tab && e.kind == Kind::Repo && seen.insert(e.value.to_ascii_lowercase()))
+        .filter(|e| {
+            e.tab.eq_ignore_ascii_case(tab) && e.kind == Kind::Repo && seen.insert(e.value.to_ascii_lowercase())
+        })
         .map(|e| (e.line, e.value))
         .collect();
     let mut out = lines.to_vec();
@@ -266,13 +292,16 @@ pub fn move_repo(lines: &[String], repo: &str, tab: &str, step: isize) -> Vec<St
 }
 
 pub fn set_sort(lines: &[String], tab: &str, sort: Sort) -> Vec<String> {
-    let drop: Vec<usize> =
-        entries(lines).into_iter().filter(|e| e.tab == tab && e.kind == Kind::Sort).map(|e| e.line).collect();
+    let drop: Vec<usize> = entries(lines)
+        .into_iter()
+        .filter(|e| e.tab.eq_ignore_ascii_case(tab) && e.kind == Kind::Sort)
+        .map(|e| e.line)
+        .collect();
     let mut out = add_tab(&keep(lines, &drop), tab);
     if sort == Sort::Mine {
         return out;
     }
-    let first = entries(&out).into_iter().find(|e| e.tab == tab && e.kind != Kind::Blank);
+    let first = entries(&out).into_iter().find(|e| e.tab.eq_ignore_ascii_case(tab) && e.kind != Kind::Blank);
     let at = match first {
         Some(e) if e.kind == Kind::Tab => e.line + 1,
         Some(e) => e.line,
@@ -289,6 +318,23 @@ pub fn path() -> PathBuf {
         return appdata.map_or_else(|| crate::home().join("AppData/Roaming"), PathBuf::from).join("slashRepo/repos");
     }
     config_home(&crate::home()).join("slashrepo/repos")
+}
+
+/// Why the list has no place to live: nothing says where the user's folders are (`HOME`, on
+/// Windows `APPDATA` or `USERPROFILE`). `home()` would then fall back to `/`, and `--add` would
+/// write `/.config/slashrepo/repos`. None when the place is known.
+pub fn place_error() -> Option<String> {
+    let set = |key: &str| std::env::var_os(key).is_some_and(|v| !v.is_empty());
+    if crate::demo::on() {
+        return None;
+    }
+    let known = if cfg!(windows) {
+        set("APPDATA") || set("USERPROFILE")
+    } else {
+        set("HOME") || std::env::var_os("XDG_CONFIG_HOME").is_some_and(|p| std::path::Path::new(&p).is_absolute())
+    };
+    let vars = if cfg!(windows) { "APPDATA and USERPROFILE are not set" } else { "HOME is not set" };
+    (!known).then(|| format!("{vars}: there is no folder for the repos list"))
 }
 
 /// The file's lines; `Ok(None)` only when there is no file. Any other failure (no permission,
@@ -361,6 +407,9 @@ fn config_home_from(xdg: Option<std::ffi::OsString>, home: &Path) -> PathBuf {
 }
 
 pub fn load_tabs() -> Result<Vec<Tab>, String> {
+    if let Some(e) = place_error() {
+        return Err(e);
+    }
     match read_lines() {
         Ok(Some(lines)) => Ok(parse(&lines)),
         Ok(None) => Ok(vec![Tab { name: DEFAULT_TAB.into(), repos: own_repos(), sort: Sort::Mine }]),
@@ -383,6 +432,9 @@ pub fn edit(change: impl FnOnce(&[String]) -> Vec<String>) -> std::io::Result<()
         // the demo's list lives in memory: your repos file is never touched
         crate::demo::set_lines(change(&crate::demo::lines()));
         return Ok(());
+    }
+    if let Some(e) = place_error() {
+        return Err(Error::other(e));
     }
     let lock = lock_path();
     if let Some(dir) = lock.parent() {
@@ -567,6 +619,53 @@ mod tests {
         assert_eq!(low(&move_repo(&lines, "me/a", DEFAULT_TAB, 1)), v(&["me/b", "me/a"]));
         assert_eq!(low(&move_repo(&lines, "me/b", DEFAULT_TAB, -1)), v(&["me/b", "me/a"]));
         assert_eq!(move_repo(&lines, "me/b", DEFAULT_TAB, 1), lines);
+    }
+
+    #[test]
+    fn the_sort_word_is_read_in_any_case() {
+        for word in ["stars", "Stars", " STARS "] {
+            assert_eq!(Sort::parse(word), Some(Sort::Stars), "{word:?}");
+        }
+        assert_eq!(Sort::parse("Forks"), Some(Sort::Forks));
+        assert_eq!(Sort::parse("newest"), None);
+        let t = parse(&v(&["[A]\n", "Sort = Stars\n", "o/x\n"]));
+        assert_eq!(tab(&t, "A").sort, Sort::Stars);
+    }
+
+    #[test]
+    fn tab_names_that_differ_in_capitals_are_one_tab() {
+        let lines = v(&["me/a\n", "[Work]\n", "me/b\n", "[work]\n", "me/c\n", "[MY REPOS]\n", "me/d\n"]);
+        let t = parse(&lines);
+        // the first spelling is the name; "My repos" is the one the lines before any [tab] are in
+        assert_eq!(names(&t), [DEFAULT_TAB, "Work"]);
+        assert_eq!(tab(&t, "Work").repos, v(&["me/b", "me/c"]));
+        assert_eq!(tab(&t, DEFAULT_TAB).repos, v(&["me/a", "me/d"]));
+        // the command line finds the tab by any spelling: no second tab, no "not in the tab"
+        let added = add_repo(&lines, "me/e", "work");
+        assert_eq!(names(&parse(&added)), [DEFAULT_TAB, "Work"]);
+        assert_eq!(tab(&parse(&added), "Work").repos, v(&["me/b", "me/c", "me/e"]));
+        assert_eq!(add_tab(&lines, "WORK"), lines);
+        assert_eq!(add_repo(&lines, "ME/B", "WORK"), lines);
+        let removed = parse(&remove_repo(&lines, "me/b", Some("wORK")));
+        assert_eq!(tab(&removed, "Work").repos, v(&["me/c"]));
+        let moved = move_repo(&lines, "me/c", "work", -1);
+        assert_eq!(tab(&parse(&moved), "Work").repos, v(&["me/c", "me/b"]));
+        let sorted = set_sort(&lines, "work", Sort::Forks);
+        assert_eq!(names(&parse(&sorted)), [DEFAULT_TAB, "Work"]);
+        assert_eq!(tab(&parse(&sorted), "Work").sort, Sort::Forks);
+        assert_eq!(names(&parse(&remove_tab(&lines, "WORK"))), [DEFAULT_TAB]);
+    }
+
+    #[test]
+    fn a_name_of_only_dots_is_no_repo() {
+        for bad in
+            ["o/..", "o/.", "codeberg.org/o/..", "codeberg.org/./r", "gitlab.com/g/../p", "https://github.com/o/.."]
+        {
+            assert_eq!(repo_name(bad), None, "{bad}");
+        }
+        // dots inside a name are fine
+        assert_eq!(repo_name("o/..hidden").as_deref(), Some("o/..hidden"));
+        assert_eq!(repo_name("o/a.b").as_deref(), Some("o/a.b"));
     }
 
     #[test]

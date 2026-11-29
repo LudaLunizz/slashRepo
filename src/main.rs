@@ -221,6 +221,12 @@ fn main() -> ExitCode {
     if !args.is_empty() {
         win::attach_parent_console();
     }
+    // the commands that read or write the repos list need to know where it lives
+    if matches!(args.first(), Some(&("--text" | "--tabs" | "--add" | "--remove" | "--remove-tab" | "--sort")))
+        && let Some(e) = config::place_error()
+    {
+        return fail(&e);
+    }
     match args.as_slice() {
         [] => gui::run(),
         ["--demo"] => {
@@ -259,7 +265,7 @@ fn main() -> ExitCode {
             Ok(tabs) => {
                 let only = rest.first().map(|t| t.trim());
                 if let Some(o) = only
-                    && !tabs.iter().any(|t| t.name == o)
+                    && !tabs.iter().any(|t| t.name.eq_ignore_ascii_case(o))
                 {
                     let names: Vec<&str> = tabs.iter().map(|t| t.name.as_str()).collect();
                     return misuse(&format!("no tab \"{o}\"; the tabs are: {}", names.join(", ")));
@@ -336,7 +342,8 @@ fn main() -> ExitCode {
                 let mut names = None;
                 let r = config::edit(|l| {
                     let tabs = config::parse(l);
-                    if tab != DEFAULT_TAB && !tabs.iter().any(|t| t.name == tab) {
+                    if !tab.eq_ignore_ascii_case(DEFAULT_TAB) && !tabs.iter().any(|t| t.name.eq_ignore_ascii_case(&tab))
+                    {
                         names = Some(tabs.into_iter().map(|t| t.name).collect::<Vec<_>>());
                         return l.to_vec();
                     }
