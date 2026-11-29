@@ -9,13 +9,17 @@ commands; the [README](README.md) says what slashRepo does.
 |---|---|
 | `src/main.rs` | `repo-status`: the command line (window, `--text`, list flags, `hook`, `install`) |
 | `src/config.rs` | the tabs file: reading it and every add / remove / move / sort |
-| `src/forge.rs` | GitHub (through `gh`), GitLab and Codeberg calls; tokens only to their own host |
+| `src/forge/` | GitHub (through `gh`), GitLab and Codeberg calls, one file per forge (`github.rs`, `gitlab.rs`, `codeberg.rs`) and `mod.rs` for the shared parts; tokens only to their own host |
 | `src/report.rs` | a repo's card: status line, PR and issue lines, to-dos, the coloured dot |
+| `src/view.rs` | what the window shows, without a toolkit: palette, card facts and rows, the check rounds, the wording (both windows draw from it, tested without a display) |
 | `src/gui.rs` | the GTK 4 window (Linux) |
 | `src/gui_win.rs` | the same window on Windows (egui + wgpu: one self-contained exe) |
 | `src/win.rs` | the few Windows console calls (the exe is a windowed program) |
 | `build.rs`, `data/slashrepo.ico` | the icon inside `repo-status.exe` (when built on Windows) |
 | `src/hook.rs` | the Claude Code `UserPromptSubmit` hook: which prompts open the window |
+| `src/agents.rs` | the table of coding agents `install` and `uninstall` walk: where each one's `/repo` file goes and how it is written |
+| `src/settings.rs` | Claude Code's `settings.json`: read, checked, backed up, the hook added or removed |
+| `src/demo.rs` | `repo-status --demo`: the made-up repos and the in-memory list |
 | `src/install.rs` | `repo-status install`: copies itself and sets up `/repo` per agent |
 | `src/uninstall.rs` | `repo-status uninstall`: removes what `install` wrote (hook, files that are ours, menu entry, binary) |
 | `commands/repo.md` | the `/repo` command for Claude Code |
