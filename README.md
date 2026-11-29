@@ -94,7 +94,8 @@ Or skip the clone: download `repo-status-x86_64-windows.exe` from the
 [latest release](https://github.com/LudaLunizz/slashRepo/releases/latest), double-click it for the
 window, or run `repo-status-x86_64-windows.exe install` once to set up `/repo` and the Start Menu entry.
 
-Has Rust? It builds from source. No Rust? It downloads the prebuilt binary and verifies the checksum.
+Has Rust? It builds from source (if the build fails, for example without the GTK 4 dev files, it says so and
+uses the prebuilt binary instead). No Rust? It downloads the prebuilt binary and verifies the checksum.
 Then it hooks into every agent it finds.
 
 ## Works with every major coding agent
@@ -137,7 +138,8 @@ codeberg.org/forgejo/forgejo
 tokio-rs/tokio
 ```
 
-No file yet? It starts with your 20 newest non-fork repos, and saves once you change something.
+Tab names and the sort word do not care about capitals (`[Work]` and `[work]` are one tab). No file yet?
+It starts with your 20 newest non-fork repos, and saves once you change something.
 The file is `~/.config/slashrepo/repos`, or `$XDG_CONFIG_HOME/slashrepo/repos` when that is set
 (Windows: `%APPDATA%\slashRepo\repos`).
 
@@ -196,7 +198,8 @@ file (`--trigger` is Linux only).
 - **The hook** opens the window when a prompt says `repo check` or `check the repos` as whole words, or has
   a line that starts with `/repo`. A prompt that is only that is blocked; a longer one goes through to the
   model with the window opened beside it. If the window cannot be started, nothing is blocked.
-- **Lists are capped:** up to 30 open PRs and 30 issues per repo, with an "and N more" line for issues.
+- **Lists are capped:** up to 30 open PRs (MRs) and 30 issues per repo; the window says how many more
+  there are ("N more on the forge"), `--text` ends the list with an "and N more" line.
 - **Tested with:** Claude Code and opencode have been run with `/repo`. Gemini CLI, Codex and Antigravity
   have not: their files were checked against each agent's own docs on 26 Nov 2026
   ([Gemini CLI](https://github.com/google-gemini/gemini-cli/blob/main/docs/cli/custom-commands.md),
