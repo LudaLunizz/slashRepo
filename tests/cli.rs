@@ -512,6 +512,70 @@ fn install_without_a_home_folder_stops_before_writing() {
     assert!(String::from_utf8_lossy(&out.stderr).contains("HOME is not set"), "{:?}", out.stderr);
 }
 
+#[cfg(unix)]
+#[test]
+fn the_list_commands_stop_without_a_home_folder() {
+    // no HOME: the list would land in /.config. Every command that reads or writes it says so first
+    for args in [&["--tabs"][..], &["--text"], &["--add", "me/a"], &["--remove", "me/a"], &["--sort", "A", "stars"]] {
+        let out = without_home().args(args).output().unwrap();
+        assert_eq!(out.status.code(), Some(1), "{args:?}: {out:?}");
+        assert!(String::from_utf8_lossy(&out.stderr).contains("HOME is not set"), "{args:?}: {:?}", out.stderr);
+        assert!(out.stdout.is_empty(), "{args:?}");
+    }
+    // an absolute XDG_CONFIG_HOME names the place: no home needed (the file is written there)
+    let h = TempHome::new("no-home-xdg");
+    let xdg = h.path("cfg");
+    let out = without_home().env("XDG_CONFIG_HOME", &xdg).args(["--add", "me/a"]).output().unwrap();
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(read(&xdg.join("slashrepo/repos")), "[My repos]\nme/a\n");
+}
+
+#[test]
+fn names_and_words_do_not_care_about_capitals_or_dots() {
+    let h = TempHome::new("capitals");
+    let cfg = h.path(CONFIG);
+    std::fs::create_dir_all(cfg.parent().unwrap()).unwrap();
+    std::fs::write(&cfg, "[Work]\nme/a\n").unwrap();
+    // a tab typed in other capitals is the same tab: no second one, and it is found for --remove
+    assert!(h.run(&["--add", "me/b", "work"], None, &[]).status.success());
+    assert_eq!(read(&cfg), "[Work]\nme/a\nme/b\n");
+    assert!(h.run(&["--sort", "WORK", "Stars"], None, &[]).status.success());
+    assert_eq!(read(&cfg), "[Work]\nsort = stars\nme/a\nme/b\n");
+    assert!(h.run(&["--remove", "me/a", "wORK"], None, &[]).status.success());
+    assert_eq!(read(&cfg), "[Work]\nsort = stars\nme/b\n");
+    assert!(h.run(&["--text", "work"], None, &[]).status.success(), "--text finds the tab in any capitals");
+    // a name of only dots is no repo, whichever forge
+    for bad in ["me/..", "me/.", "codeberg.org/me/.."] {
+        let out = h.run(&["--add", bad], None, &[]);
+        assert_eq!(out.status.code(), Some(2), "{bad}: {out:?}");
+    }
+    assert_eq!(read(&cfg), "[Work]\nsort = stars\nme/b\n");
+}
+
+#[test]
+fn install_makes_one_hook_of_the_old_and_the_new_one() {
+    let h = TempHome::new("one-hook");
+    std::fs::create_dir_all(h.path(".claude")).unwrap();
+    let (old, new) = (h.path(".local/bin/repo-status-hook"), h.path(".local/bin/repo-status"));
+    let hook =
+        |c: &std::path::Path| serde_json::json!({"type": "command", "command": c.to_string_lossy(), "timeout": 5});
+    let new_cmd = format!("{} hook", new.display());
+    let settings = serde_json::json!({"hooks": {"UserPromptSubmit": [{"hooks": [
+        hook(&old), serde_json::json!({"type": "command", "command": new_cmd, "timeout": 5})]}]}});
+    std::fs::write(h.path(".claude/settings.json"), settings.to_string()).unwrap();
+    let out = h.run(&["install"], None, &[]);
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let after: serde_json::Value = serde_json::from_str(&read(&h.path(".claude/settings.json"))).unwrap();
+    let commands: Vec<&str> = after["hooks"]["UserPromptSubmit"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|g| g["hooks"].as_array().unwrap())
+        .filter_map(|h| h["command"].as_str())
+        .collect();
+    assert_eq!(commands, [new_cmd.as_str()], "{after}");
+}
+
 #[test]
 fn uninstall_undoes_install_and_keeps_what_is_not_ours() {
     let h = TempHome::new("uninstall");

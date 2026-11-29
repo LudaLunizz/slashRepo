@@ -70,7 +70,8 @@ fn command_of(h: &Value) -> Option<&str> {
     h.get("command").and_then(Value::as_str)
 }
 
-/// Add `command` to UserPromptSubmit once; an entry with an `old` command becomes `command`.
+/// Add `command` to UserPromptSubmit once; an entry with an `old` command becomes `command`, and
+/// a second copy of `command` (the old and the new hook side by side) goes, so the hook runs once.
 pub fn add_hook(settings: &mut Value, command: &str, old: &str) -> Result<(), String> {
     let root = settings.as_object_mut().ok_or("settings.json is not a JSON object")?;
     let hooks = root.entry("hooks").or_insert_with(|| json!({}));
@@ -78,13 +79,22 @@ pub fn add_hook(settings: &mut Value, command: &str, old: &str) -> Result<(), St
     let list = hooks.entry(EVENT).or_insert_with(|| json!([]));
     let list = list.as_array_mut().ok_or("settings.json: hooks.UserPromptSubmit is not a list")?;
     let mut found = false;
-    for group in list.iter_mut() {
-        for h in group.get_mut("hooks").and_then(Value::as_array_mut).into_iter().flatten() {
+    let mut emptied = Vec::new();
+    for (i, group) in list.iter_mut().enumerate() {
+        let Some(inner) = group.get_mut("hooks").and_then(Value::as_array_mut) else { continue };
+        let before = inner.len();
+        for h in inner.iter_mut() {
             if command_of(h) == Some(old) {
                 h["command"] = json!(command);
             }
-            found |= command_of(h) == Some(command);
         }
+        inner.retain(|h| command_of(h) != Some(command) || !std::mem::replace(&mut found, true));
+        if before > 0 && inner.is_empty() {
+            emptied.push(i);
+        }
+    }
+    for i in emptied.into_iter().rev() {
+        list.remove(i);
     }
     if !found {
         list.push(json!({"hooks": [{"type": "command", "command": command, "timeout": 5}]}));
@@ -142,6 +152,28 @@ mod tests {
         assert_eq!(v["theme"], "x");
         assert!(add_hook(&mut json!([]), "c", "o").is_err());
         assert!(add_hook(&mut json!({"hooks": {"UserPromptSubmit": {}}}), "c", "o").is_err());
+    }
+
+    #[test]
+    fn the_old_and_the_new_hook_side_by_side_become_one() {
+        let (new, old) = ("/h/.local/bin/repo-status hook", "/h/.local/bin/repo-status-hook");
+        let hook = |c: &str| json!({"type": "command", "command": c, "timeout": 5});
+        // both in one group, the other hook between them stays
+        let mut v = json!({"hooks": {"UserPromptSubmit": [{"hooks": [hook(old), hook("echo hi"), hook(new)]}]}});
+        add_hook(&mut v, new, old).unwrap();
+        assert_eq!(v["hooks"]["UserPromptSubmit"][0]["hooks"], json!([hook(new), hook("echo hi")]));
+        // in two groups: the second group is empty then, and goes
+        let mut v = json!({"hooks": {"UserPromptSubmit": [{"hooks": [hook(old)]}, {"hooks": [hook(new)]}]}});
+        add_hook(&mut v, new, old).unwrap();
+        assert_eq!(v["hooks"]["UserPromptSubmit"], json!([{"hooks": [hook(new)]}]));
+        // a group that was empty before is not ours to remove
+        let mut v = json!({"hooks": {"UserPromptSubmit": [{"hooks": []}, {"hooks": [hook(new)]}]}});
+        add_hook(&mut v, new, old).unwrap();
+        assert_eq!(v["hooks"]["UserPromptSubmit"], json!([{"hooks": []}, {"hooks": [hook(new)]}]));
+        // run again: nothing changes
+        let again = v.clone();
+        add_hook(&mut v, new, old).unwrap();
+        assert_eq!(v, again);
     }
 
     #[test]

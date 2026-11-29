@@ -93,6 +93,13 @@ pub struct Fetched {
     pub private: bool,
 }
 
+impl Fetched {
+    /// " on main" for the words about CI; nothing for a repo that has no branch yet (empty repo).
+    pub fn on_branch(&self) -> String {
+        if self.branch.is_empty() { String::new() } else { format!(" on {}", self.branch) }
+    }
+}
+
 pub struct Card {
     pub repo: String,
     pub result: Result<Fetched, ForgeError>,
@@ -184,8 +191,8 @@ impl Card {
         };
         let mut out = vec![(
             format!(
-                "release: {rel}   |   {} CI: {}   |   last push {}   |   ★ {}  forks {}",
-                d.branch,
+                "release: {rel}   |   {}CI: {}   |   last push {}   |   ★ {}  forks {}",
+                if d.branch.is_empty() { String::new() } else { format!("{} ", d.branch) },
                 d.ci.word(),
                 age(&d.pushed),
                 d.stars,
@@ -218,9 +225,9 @@ impl Card {
 fn todo(d: &Fetched) -> Vec<String> {
     let mut todo = Vec::new();
     if d.ci.red() {
-        todo.push(format!("CI is red on {}: fix first", d.branch));
+        todo.push(format!("CI is red{}: fix first", d.on_branch()));
     } else if let CheckState::Unknown(w) = &d.ci {
-        todo.push(format!("CI on {} says \"{w}\", a state slashRepo does not know: look on the forge", d.branch));
+        todo.push(format!("CI{} says \"{w}\", a state slashRepo does not know: look on the forge", d.on_branch()));
     }
     if d.alerts > 0 {
         todo.push(format!("{} open Dependabot security alert(s)", d.alerts));
@@ -359,7 +366,10 @@ pub fn age_at(iso: &str, now: i64) -> String {
         // a time ahead of this clock (clock skew) is "today", never "-1d ago"
         Some(t) => match (now - t).div_euclid(86400) {
             ..=0 => "today".into(),
-            d => format!("{d}d ago"),
+            d @ 1..60 => format!("{d}d ago"),
+            // past two months a day count says little: months, then past two years, years
+            d @ 60..730 => format!("{} months ago", d / 30),
+            d => format!("{} years ago", d / 365),
         },
     }
 }
@@ -376,7 +386,8 @@ pub fn text_mode(tabs: &[Tab], only: Option<&str>) -> String {
 
 fn text_with(tabs: &[Tab], only: Option<&str>, check: impl Fn(&[String]) -> HashMap<String, Card>) -> String {
     // only the repos that are printed get checked: `--text TAB` waits for that tab alone
-    let shown: Vec<Tab> = tabs.iter().filter(|t| only.is_none_or(|o| o == t.name)).cloned().collect();
+    let shown: Vec<Tab> =
+        tabs.iter().filter(|t| only.is_none_or(|o| o.eq_ignore_ascii_case(&t.name))).cloned().collect();
     let cards = check(&crate::config::all_repos(&shown));
     let mut out = String::new();
     for tab in &shown {
@@ -434,6 +445,27 @@ mod tests {
     }
 
     #[test]
+    fn a_repo_with_no_branch_says_plain_ci() {
+        let (_, mut c) = card("o/empty", 0, 0);
+        let Ok(d) = &mut c.result else { panic!("card is ok") };
+        d.branch = String::new();
+        d.ci = CheckState::Failed;
+        d.alerts = 0;
+        let said = c.summary_lines()[0].0.clone();
+        assert!(said.contains("   |   CI: failure   |   "), "{said}");
+        assert_eq!(todo(c.ok().unwrap()), ["CI is red: fix first"]);
+        let Ok(d) = &mut c.result else { panic!("card is ok") };
+        d.ci = CheckState::unknown("odd");
+        assert_eq!(todo(c.ok().unwrap()), ["CI says \"odd\", a state slashRepo does not know: look on the forge"]);
+        // with a branch the words are as before
+        let Ok(d) = &mut c.result else { panic!("card is ok") };
+        d.branch = "main".into();
+        d.ci = CheckState::Failed;
+        assert_eq!(todo(c.ok().unwrap()), ["CI is red on main: fix first"]);
+        assert!(c.summary_lines()[0].0.contains("   |   main CI: failure   |   "));
+    }
+
+    #[test]
     fn totals_add_up_once_and_skip_missing() {
         let mut cards: HashMap<String, Card> = [card("a/x", 5, 2), card("a/y", 3, 1)].into_iter().collect();
         let v = |l: &[&str]| l.iter().map(|s| s.to_string()).collect::<Vec<_>>();
@@ -473,12 +505,25 @@ mod tests {
         let now = unix_time("2026-03-01T12:00:00Z").unwrap();
         assert_eq!(age_at("2026-03-01T01:00:00Z", now), "today");
         assert_eq!(age_at("2026-02-28T12:00:00.5Z", now), "1d ago");
-        assert_eq!(age_at("2025-03-01T12:00:00+00:00", now), "365d ago");
+        assert_eq!(age_at("2025-03-01T12:00:00+00:00", now), "12 months ago");
         assert_eq!(age_at("2026-03-01T12:30:00+01:00", now), "today");
         assert_eq!(age_at("2026-02-27T13:00:00-02:00", now), "1d ago");
         assert_eq!(unix_time("1970-01-01T00:00:00Z"), Some(0));
         assert_eq!(unix_time("2000-03-01T00:00:00Z"), Some(951868800));
         assert_eq!(age_at("garbage", now), "?");
+        // days up to two months, months up to two years, then years
+        let at = |days: i64| age_at("2026-03-01T12:00:00Z", now + days * 86400);
+        for (days, want) in [
+            (59, "59d ago"),
+            (60, "2 months ago"),
+            (89, "2 months ago"),
+            (90, "3 months ago"),
+            (729, "24 months ago"),
+            (730, "2 years ago"),
+            (1370, "3 years ago"),
+        ] {
+            assert_eq!(at(days), want, "{days} days");
+        }
         assert_eq!(age_at("2026-03-01T12:00:30Z", now), "today");
         assert_eq!(age_at("2026-03-03T12:00:00Z", now), "today");
     }

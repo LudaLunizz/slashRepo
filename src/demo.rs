@@ -176,7 +176,7 @@ mod tests {
         let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs() as i64;
         assert_eq!(age_at(&ago(0), now), "today");
         assert_eq!(age_at(&ago(12), now), "12d ago");
-        assert_eq!(age_at(&ago(400), now), "400d ago");
+        assert_eq!(age_at(&ago(400), now), "13 months ago");
     }
 
     #[test]

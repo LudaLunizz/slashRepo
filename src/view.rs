@@ -214,7 +214,7 @@ fn facts(d: &Fetched) -> Vec<Fact> {
     };
     let mut out = vec![
         fact("release", release),
-        Fact { label: format!("CI on {}", d.branch), value: ci_word(&d.ci).into(), tone: ci_tone(&d.ci) },
+        Fact { label: format!("CI{}", d.on_branch()), value: ci_word(&d.ci).into(), tone: ci_tone(&d.ci) },
         fact("last push", report::age(&d.pushed)),
         fact("★", d.stars.to_string()),
         fact("forks", d.forks.to_string()),
@@ -532,6 +532,14 @@ mod tests {
         assert_eq!((b.dot, b.checking, b.url.as_str()), (Light::Grey, true, "https://github.com/o/b"));
         assert!(b.facts.is_empty() && b.todo.is_empty() && !b.clear);
         assert_eq!(v.dot, Light::Orange);
+    }
+
+    #[test]
+    fn the_ci_fact_of_an_empty_repo_has_no_dangling_on() {
+        let mut d = fetched(0);
+        assert_eq!(facts(&d)[1].label, "CI on main");
+        d.branch = String::new();
+        assert_eq!(facts(&d)[1].label, "CI");
     }
 
     #[test]
