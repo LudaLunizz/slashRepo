@@ -161,6 +161,14 @@ fn text_mode_with_a_tab_that_is_not_there_is_wrong_usage() {
     assert_eq!(out.status.code(), Some(2), "{out:?}");
     assert!(String::from_utf8_lossy(&out.stderr).contains("the tabs are: Empty, Other"), "{out:?}");
     assert!(out.stdout.is_empty());
+    // with no tabs at all there is no empty list after the colon
+    std::fs::write(&cfg, "# nothing yet\n").unwrap();
+    for args in [&["--text", "Work"][..], &["--sort", "Work", "stars"], &["--remove-tab", "Work"]] {
+        let out = h.run(args, None, &[]);
+        assert!(!out.status.success(), "{args:?}");
+        assert!(String::from_utf8_lossy(&out.stderr).contains("no tab \"Work\"; there are no tabs yet"), "{out:?}");
+    }
+    std::fs::write(&cfg, "[Empty]\n[Other]\n").unwrap();
     // a tab that is there (even an empty one) still prints its report
     let out = h.run(&["--text", "Empty"], None, &[]);
     assert!(out.status.success(), "{out:?}");
@@ -649,6 +657,21 @@ fn uninstall_undoes_install_and_keeps_what_is_not_ours() {
         String::from_utf8_lossy(&again.stdout).contains("nothing to remove")
             || String::from_utf8_lossy(&again.stdout).contains("not ours")
     );
+}
+
+#[test]
+fn uninstall_names_only_what_it_kept_that_is_there() {
+    let h = TempHome::new("uninstall-nothing");
+    let out = h.run(&["uninstall"], None, &[]);
+    assert!(out.status.success(), "{out:?}");
+    let said = String::from_utf8_lossy(&out.stdout);
+    // no list and no backup: nothing to say about keeping them
+    assert!(said.contains("nothing to remove") && !said.contains("kept:"), "{said}");
+    let list = h.path(CONFIG);
+    std::fs::create_dir_all(list.parent().unwrap()).unwrap();
+    std::fs::write(&list, "me/a\n").unwrap();
+    let said = String::from_utf8_lossy(&h.run(&["uninstall"], None, &[]).stdout).into_owned();
+    assert!(said.contains("kept: your repos list") && !said.contains("settings backup"), "{said}");
 }
 
 #[test]

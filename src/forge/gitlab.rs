@@ -8,7 +8,7 @@ use super::{ForgeError, Id, Net, Nodes, Res, Title, Username, parse, quote};
 use crate::report::{CheckState, Fetched, Issue, Pr, Release};
 
 const GITLAB_QUERY: &str = "query($p:ID!){ project(fullPath:$p){
-  webUrl lastActivityAt starCount forksCount visibility repository{rootRef}
+  webUrl lastActivityAt starCount forksCount visibility repository{rootRef empty}
   releases(first:5, sort:RELEASED_AT_DESC){ nodes{tagName releasedAt upcomingRelease} }
   issues(state:opened, first:30, sort:CREATED_DESC){ count nodes{iid title webUrl createdAt labels(first:3){nodes{title}}} }
   mergeRequests(state:opened, first:30){ count nodes{iid title webUrl draft author{username} headPipeline{status}} }
@@ -49,6 +49,9 @@ struct GlProject {
 #[serde(rename_all = "camelCase")]
 struct GlRepository {
     root_ref: Option<String>,
+    /// no commits yet: there is no branch to ask about
+    #[serde(default)]
+    empty: bool,
 }
 
 #[derive(Deserialize)]
@@ -148,20 +151,25 @@ pub(super) fn fetch(net: &dyn Net, full: &str) -> Res<Fetched> {
             ForgeError::Refused(errs.join("; "))
         });
     };
-    let branch = r.repository.and_then(|x| x.root_ref).filter(|b| !b.is_empty()).unwrap_or_else(|| "main".into());
+    // an empty project has no branch yet (like GitHub's empty repo): no CI, nothing to compare
+    let branch =
+        r.repository.filter(|x| !x.empty).and_then(|x| x.root_ref).filter(|b| !b.is_empty()).unwrap_or_default();
     let pid = quote(path, "");
     // CI turned off, or hidden from you, answers 403/404 here although the project was read:
     // that is "no checks", not a broken card
-    let runs: Vec<GlPipeline> =
+    let runs: Vec<GlPipeline> = if branch.is_empty() {
+        vec![]
+    } else {
         match api(&format!("v4/projects/{pid}/pipelines?ref={}&per_page=1", quote(&branch, "/")), None) {
             Ok(x) => parse("GitLab pipelines", x.json)?,
             Err(ForgeError::Auth(_) | ForgeError::NotFound(_)) => vec![],
             Err(e) => return Err(e),
-        };
+        }
+    };
     let pr_total = r.merge_requests.count.max(r.merge_requests.nodes.len() as u64);
     // the newest release that is out: an upcoming one is not, like a GitHub draft
     let rel = r.releases.nodes.into_iter().find(|x| !x.upcoming_release);
-    let unreleased = rel.as_ref().and_then(|rel| {
+    let unreleased = rel.as_ref().filter(|_| !branch.is_empty()).and_then(|rel| {
         let p = format!(
             "v4/projects/{pid}/repository/compare?straight=true&from={}&to={}",
             quote(&rel.tag_name, "/"),
@@ -291,6 +299,23 @@ mod tests {
         let card = check_with(&NoCi, "gitlab.com/g/p");
         let ok = card.ok().expect("the card stays");
         assert_eq!((&ok.ci, ok.stars), (&CheckState::NoChecks, 7));
+    }
+
+    /// A project with no commits yet: no rootRef, `empty`; asking about a branch would be wrong.
+    fn gitlab_empty(url: &str) -> Reply {
+        assert!(url.ends_with("/graphql"), "asked about a branch of an empty project: {url}");
+        reply(json!({"data": {"project": {
+            "webUrl": "https://gitlab.com/g/e", "lastActivityAt": null, "starCount": 0, "forksCount": 0,
+            "visibility": "public", "repository": {"rootRef": null, "empty": true},
+            "releases": {"nodes": []}, "issues": {"count": 0, "nodes": []}, "mergeRequests": {"count": 0, "nodes": []}}}}))
+    }
+
+    #[test]
+    fn an_empty_project_has_no_branch_and_no_checks() {
+        let card = check_with(&Fake { sent: Mutex::new(vec![]), answer: gitlab_empty, env: vec![] }, "gitlab.com/g/e");
+        let ok = card.ok().unwrap();
+        assert_eq!((ok.branch.as_str(), &ok.ci, ok.on_branch()), ("", &CheckState::NoChecks, String::new()));
+        assert_eq!(card.todo, ["nothing to do"]);
     }
 
     #[test]

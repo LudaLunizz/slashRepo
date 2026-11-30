@@ -85,10 +85,11 @@ pub fn snapshot_size() -> Option<(i32, i32)> {
 
 /// "Remove the tab?" question and its detail line.
 pub fn remove_tab_question(name: &str, repos: usize) -> (String, String) {
-    (
-        format!("Remove the tab “{name}”?"),
-        format!("Its {} leave{} the list. Nothing changes on the forge.", count(repos, "repo"), s_if(repos == 1)),
-    )
+    let what = match repos {
+        0 => "It has no repos.".to_string(),
+        n => format!("Its {} leave{} the list.", count(n, "repo"), s_if(n == 1)),
+    };
+    (format!("Remove the tab “{name}”?"), format!("{what} Nothing changes on the forge."))
 }
 
 pub fn edit_failed(e: &dyn std::fmt::Display) -> String {
@@ -608,6 +609,7 @@ mod tests {
         assert!(!c.clear && c.todo.len() == 1);
         assert_eq!(remove_tab_question("X", 2).0, "Remove the tab “X”?");
         assert_eq!(remove_tab_question("X", 1).1, "Its 1 repo leaves the list. Nothing changes on the forge.");
+        assert_eq!(remove_tab_question("X", 0).1, "It has no repos. Nothing changes on the forge.");
         assert_eq!(split_name("gitlab.com/g/p"), ("gitlab.com/g/", "p"));
         assert_eq!(split_name("solo"), ("", "solo"));
         assert_eq!((fold_text(4, false), fold_text(4, true)), ("Show 4 more".into(), "Show fewer".into()));

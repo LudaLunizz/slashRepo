@@ -33,6 +33,8 @@ pub enum ForgeError {
     BadAnswer(String),
     /// the forge's rate limit is used up (GitHub 403/429 "rate limit", GitLab/Codeberg 429)
     RateLimited(String),
+    /// the forge answered with a server error (HTTP 5xx): its trouble, not the name or the token
+    ServerError(String),
     /// the forge (or `gh`) said no for another reason; its own words
     Refused(String),
     /// the check itself crashed (a bug here, not at the forge)
@@ -48,6 +50,7 @@ impl fmt::Display for ForgeError {
             ForgeError::NotFound(m) | ForgeError::Refused(m) => f.write_str(m),
             ForgeError::Unreachable(m) => write!(f, "no answer: {m}"),
             ForgeError::RateLimited(m) => write!(f, "rate limit reached: {m}"),
+            ForgeError::ServerError(m) => write!(f, "the forge had a problem: {m}"),
             ForgeError::BadAnswer(m) => write!(f, "unexpected answer: {m}"),
             ForgeError::Internal => f.write_str("internal error while reading the answer"),
         }
@@ -73,6 +76,7 @@ impl ForgeError {
             (ForgeError::RateLimited(_), Forge::Codeberg) => {
                 "wait a few minutes, then Refresh; a CODEBERG_TOKEN raises the limit"
             }
+            (ForgeError::ServerError(_), _) => "the forge has trouble on its side: wait a bit, then Refresh",
             (ForgeError::BadAnswer(_), _) => "the forge changed its answer: please report this to slashRepo",
             (ForgeError::Internal, _) => "press Refresh to try again",
             (_, Forge::GitHub) => "gh call failed: check `gh auth status`",
@@ -163,6 +167,8 @@ fn gh_error(stderr: &str) -> ForgeError {
     // before the 403 test: GitHub answers a used-up rate limit with "HTTP 403: API rate limit exceeded"
     if low.contains("rate limit") || low.contains("http 429") {
         ForgeError::RateLimited(msg)
+    } else if server_error(&low) {
+        ForgeError::ServerError(msg)
     } else if low.contains("http 401") || low.contains("http 403") || low.contains("gh auth login") {
         ForgeError::Auth(msg)
     } else if low.contains("could not resolve to a repository") || low.contains("http 404") {
@@ -172,11 +178,20 @@ fn gh_error(stderr: &str) -> ForgeError {
     }
 }
 
+/// `gh` reports a server error as "HTTP 502: Bad Gateway (...)".
+fn server_error(low: &str) -> bool {
+    low.match_indices("http 5").any(|(i, m)| {
+        let code = &low.as_bytes()[i + m.len()..];
+        code.len() >= 2 && code[..2].iter().all(u8::is_ascii_digit) && !code.get(2).is_some_and(u8::is_ascii_digit)
+    })
+}
+
 fn ureq_error(url: &str, e: ureq::Error) -> ForgeError {
     match e {
         ureq::Error::StatusCode(c @ (401 | 403)) => ForgeError::Auth(format!("HTTP {c} from {url}")),
         ureq::Error::StatusCode(429) => ForgeError::RateLimited(format!("HTTP 429 from {url}")),
         ureq::Error::StatusCode(404) => ForgeError::NotFound(format!("not found: {url}")),
+        ureq::Error::StatusCode(c @ 500..=599) => ForgeError::ServerError(format!("HTTP {c} from {url}")),
         ureq::Error::StatusCode(c) => ForgeError::Refused(format!("HTTP {c} from {url}")),
         e => ForgeError::Unreachable(e.to_string()),
     }
@@ -330,6 +345,19 @@ mod tests {
             ForgeError::NotFound(_)
         ));
         assert_eq!(gh_error(""), ForgeError::Refused("gh failed".into()));
+        // a server error is the forge's trouble, not a wrong name or login
+        for said in ["HTTP 502: Bad Gateway (https://api.github.com/graphql)", "HTTP 503"] {
+            assert!(matches!(gh_error(said), ForgeError::ServerError(_)), "{said}");
+        }
+        for said in ["HTTP 5000 things", "HTTP 50"] {
+            assert!(!matches!(gh_error(said), ForgeError::ServerError(_)), "{said}");
+        }
+        assert!(matches!(ureq_error("u", ureq::Error::StatusCode(503)), ForgeError::ServerError(_)));
+        assert!(matches!(ureq_error("u", ureq::Error::StatusCode(418)), ForgeError::Refused(_)));
+        assert_eq!(
+            ForgeError::ServerError("x".into()).fix(Forge::GitLab),
+            "the forge has trouble on its side: wait a bit, then Refresh"
+        );
         // a used-up rate limit is no login problem, although GitHub says 403
         for said in ["HTTP 403: API rate limit exceeded for user ID 1.", "GraphQL: API rate limit exceeded", "HTTP 429"]
         {

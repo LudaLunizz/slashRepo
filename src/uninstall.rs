@@ -103,6 +103,15 @@ fn binary_step(bin: &Path) -> Step {
     }
 }
 
+/// What uninstall leaves on purpose, named only when it is there.
+fn kept_lines(list: &Path, backup: &Path) -> Vec<String> {
+    [(list, "your repos list"), (backup, "the settings backup")]
+        .into_iter()
+        .filter(|(p, _)| p.exists())
+        .map(|(p, what)| format!("kept: {what} {}", p.display()))
+        .collect()
+}
+
 pub fn run() -> Result<(), String> {
     if std::env::var_os(home_var()).is_none_or(|v| v.is_empty()) {
         return Err(format!("{} is not set: there is no home folder to look in", home_var()));
@@ -139,10 +148,9 @@ pub fn run() -> Result<(), String> {
     if did + failed == 0 {
         println!("nothing to remove: slashRepo is not installed here");
     }
-    println!(
-        "kept: your repos list {} and any settings backup (settings.json.bak-slashrepo)",
-        crate::config::path().display()
-    );
+    for line in kept_lines(&crate::config::path(), &settings::backup_path(&h)) {
+        println!("{line}");
+    }
     if failed > 0 {
         return Err(format!("{failed} of {} steps failed (the others are done)", steps.len()));
     }
