@@ -552,6 +552,9 @@ fn names_and_words_do_not_care_about_capitals_or_dots() {
     assert_eq!(read(&cfg), "[Work]\nsort = stars\nme/b\n");
 }
 
+// Unix paths: the Windows installer puts the program elsewhere (the hook logic itself is unit-tested
+// in src/settings.rs, which runs on Windows too)
+#[cfg(unix)]
 #[test]
 fn install_makes_one_hook_of_the_old_and_the_new_one() {
     let h = TempHome::new("one-hook");
