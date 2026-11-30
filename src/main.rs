@@ -207,6 +207,15 @@ fn fail(msg: &str) -> ExitCode {
     ExitCode::FAILURE
 }
 
+/// "no tab "X"; the tabs are: A, B" (or that there are none yet, rather than an empty list).
+fn no_tab(name: &str, names: &[String]) -> String {
+    if names.is_empty() {
+        format!("no tab \"{name}\"; there are no tabs yet")
+    } else {
+        format!("no tab \"{name}\"; the tabs are: {}", names.join(", "))
+    }
+}
+
 fn edited(r: std::io::Result<()>) -> ExitCode {
     match r {
         Ok(()) => ExitCode::SUCCESS,
@@ -267,8 +276,8 @@ fn main() -> ExitCode {
                 if let Some(o) = only
                     && !tabs.iter().any(|t| t.name.eq_ignore_ascii_case(o))
                 {
-                    let names: Vec<&str> = tabs.iter().map(|t| t.name.as_str()).collect();
-                    return misuse(&format!("no tab \"{o}\"; the tabs are: {}", names.join(", ")));
+                    let names: Vec<String> = tabs.iter().map(|t| t.name.clone()).collect();
+                    return misuse(&no_tab(o, &names));
                 }
                 print!("{}", report::text_mode(&tabs, only));
                 ExitCode::SUCCESS
@@ -330,9 +339,7 @@ fn main() -> ExitCode {
                 out
             });
             match names {
-                Some(names) if r.is_ok() => {
-                    fail(&format!("no tab \"{}\"; the tabs are: {}", tab.trim(), names.join(", ")))
-                }
+                Some(names) if r.is_ok() => fail(&no_tab(tab.trim(), &names)),
                 _ => edited(r),
             }
         }
@@ -350,7 +357,7 @@ fn main() -> ExitCode {
                     config::set_sort(l, &tab, sort)
                 });
                 match names {
-                    Some(names) if r.is_ok() => fail(&format!("no tab \"{tab}\"; the tabs are: {}", names.join(", "))),
+                    Some(names) if r.is_ok() => fail(&no_tab(&tab, &names)),
                     _ => edited(r),
                 }
             }

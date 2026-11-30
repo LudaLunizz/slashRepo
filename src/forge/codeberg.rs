@@ -21,6 +21,9 @@ struct CbRepo {
     forks_count: u64,
     default_branch: String,
     private: bool,
+    /// no commits yet: default_branch names a branch that is not there
+    #[serde(default)]
+    empty: bool,
     // a repo can switch these off; asking anyway gives a 404
     #[serde(default = "yes")]
     has_releases: bool,
@@ -89,7 +92,8 @@ pub(super) fn fetch(net: &dyn Net, full: &str) -> Res<Fetched> {
     let base = format!("repos/{}", quote(full.split_once('/').map_or("", |x| x.1), "/"));
     let api = |p: &str| net.http(&format!("https://{CODEBERG}/api/v1/{p}"), auth.as_deref(), None);
     let r: CbRepo = parse("Codeberg repo", api(&base)?.json)?;
-    let branch = r.default_branch.clone();
+    // an empty repo has no branch yet (like GitHub's empty repo): no CI, nothing to compare
+    let branch = if r.empty { String::new() } else { r.default_branch.clone() };
 
     // combined commit status; a commit the forge does not know (empty repo) has no checks
     let ci = |sha: &str| -> Res<CheckState> {
@@ -106,7 +110,7 @@ pub(super) fn fetch(net: &dyn Net, full: &str) -> Res<Fetched> {
         vec![]
     };
     let rel = rels.into_iter().next();
-    let unreleased = rel.as_ref().and_then(|rel| {
+    let unreleased = rel.as_ref().filter(|_| !branch.is_empty()).and_then(|rel| {
         // count only (compare times out on big repos): commits on branch, not on the tag
         let p = format!(
             "{base}/commits?sha={}&not={}&limit=1&stat=false&verification=false&files=false",
@@ -138,7 +142,7 @@ pub(super) fn fetch(net: &dyn Net, full: &str) -> Res<Fetched> {
         pushed: r.updated_at.unwrap_or_default(),
         stars: r.stars_count,
         forks: r.forks_count,
-        ci: ci(&branch)?,
+        ci: if branch.is_empty() { CheckState::NoChecks } else { ci(&branch)? },
         branch,
         pr: "PR #",
         unreleased,
@@ -251,6 +255,26 @@ mod tests {
         assert_eq!((&ok.ci, ok.stars, ok.prs.len()), (&CheckState::Passed, 3, 1));
         assert_eq!(ok.prs[0].ci, CheckState::Unknown("not read".into()));
         assert_eq!(card.summary_lines()[1].0, "PR #6 fix  [checks not read, by x]");
+    }
+
+    /// A repo with no commits yet: Forgejo still names a default branch, but says `empty`.
+    fn codeberg_empty(url: &str) -> Reply {
+        let u = url.split_once("/api/v1/repos/o/e").unwrap().1;
+        let json = match u {
+            "" => json!({"html_url": "https://codeberg.org/o/e", "updated_at": null, "stars_count": 0,
+                "forks_count": 0, "default_branch": "main", "private": false, "empty": true}),
+            _ if u.starts_with("/releases") || u.starts_with("/issues") || u.starts_with("/pulls") => json!([]),
+            _ => panic!("asked about a branch of an empty repo: {url}"),
+        };
+        Reply { json, total: None }
+    }
+
+    #[test]
+    fn an_empty_repo_has_no_branch_and_no_checks() {
+        let net = Fake { sent: Mutex::new(vec![]), answer: codeberg_empty, env: vec![] };
+        let card = check_with(&net, "codeberg.org/o/e");
+        let ok = card.ok().unwrap();
+        assert_eq!((ok.branch.as_str(), &ok.ci, ok.on_branch()), ("", &CheckState::NoChecks, String::new()));
     }
 
     #[test]
