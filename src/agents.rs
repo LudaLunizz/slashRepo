@@ -106,7 +106,7 @@ pub fn our_hooks(h: &Path, bin: &Path) -> [String; 2] {
     [hook_command(bin), old_hook(h).to_string_lossy().into_owned()]
 }
 
-/// The text of AGENTS[i]'s file. On Windows opencode, Gemini CLI, Codex and Antigravity run
+/// The text of the file of `AGENTS[i]`. On Windows opencode, Gemini CLI, Codex and Antigravity run
 /// `repo-status open` (starts the window, prints one line).
 fn text(i: usize, bin: &Path) -> String {
     if !cfg!(windows) {

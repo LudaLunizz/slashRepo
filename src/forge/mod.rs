@@ -4,7 +4,7 @@
 //! Each forge's answer is read into typed structs (private to its module) and turned into a
 //! [`Fetched`] in one place. An answer of another shape is a [`ForgeError::BadAnswer`], never a
 //! card with empty fields, and a CI state this program does not know stays visible as
-//! [`CheckState::Unknown`].
+//! [`CheckState::Unknown`](crate::report::CheckState::Unknown).
 
 use std::fmt;
 use std::time::Duration;
