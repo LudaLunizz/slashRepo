@@ -58,14 +58,15 @@ pub fn home() -> PathBuf {
 
 /// A command that never flashes a console window on Windows (the window runs `gh` without one).
 pub fn command(program: impl AsRef<std::ffi::OsStr>) -> std::process::Command {
-    #[allow(unused_mut)]
-    let mut c = std::process::Command::new(program);
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
+        let mut c = std::process::Command::new(program);
         c.creation_flags(windows_sys::Win32::System::Threading::CREATE_NO_WINDOW);
+        c
     }
-    c
+    #[cfg(not(windows))]
+    std::process::Command::new(program)
 }
 
 /// `cmd.output()` with a deadline: a hung child (a `gh` waiting on a dead network) is killed and
