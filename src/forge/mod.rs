@@ -201,10 +201,12 @@ impl Net for RealNet {
     fn gh(&self, args: &[&str]) -> Res<Value> {
         let mut cmd = crate::command("gh");
         cmd.args(args);
+        // lint-allow(flattened-error): the error is a message string shown to the user as is
         let out = crate::output_within(cmd, GH_TIMEOUT).map_err(|e| ForgeError::Unreachable(format!("gh: {e}")))?;
         if !out.status.success() {
             return Err(gh_error(String::from_utf8_lossy(&out.stderr).trim()));
         }
+        // lint-allow(flattened-error): the error is a message string shown to the user as is
         serde_json::from_slice(&out.stdout).map_err(|e| ForgeError::BadAnswer(format!("gh output: {e}")))
     }
 
@@ -227,8 +229,10 @@ impl Net for RealNet {
         };
         let mut resp = resp.map_err(|e| ureq_error(url, e))?;
         let total = resp.headers().get("x-total-count").and_then(|v| v.to_str().ok()).and_then(|v| v.parse().ok());
+        // lint-allow(flattened-error): the error is a message string shown to the user as is
         let text = resp.body_mut().read_to_string().map_err(|e| ForgeError::Unreachable(e.to_string()))?;
         let json =
+            // lint-allow(flattened-error): the error is a message string shown to the user as is
             serde_json::from_str(&text).map_err(|e| ForgeError::BadAnswer(format!("bad JSON from {url}: {e}")))?;
         Ok(Reply { json, total })
     }
@@ -249,6 +253,7 @@ pub fn quote(s: &str, safe: &str) -> String {
 
 /// Read a reply into its typed shape; any other shape is a BadAnswer naming what was read.
 fn parse<T: DeserializeOwned>(what: &str, v: Value) -> Res<T> {
+    // lint-allow(flattened-error): the error is a message string shown to the user as is
     serde_json::from_value(v).map_err(|e| ForgeError::BadAnswer(format!("{what}: {e}")))
 }
 

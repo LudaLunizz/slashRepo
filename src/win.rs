@@ -1,7 +1,6 @@
 //! The Windows console calls the exe needs. repo-status.exe is a windowed program, so a double
 //! click or the Start Menu shows only the window (no console flashing up). The text modes
 //! (`--text`, `--tabs`, `install`, ...) borrow the console of the terminal they were started from.
-#![allow(unsafe_code)]
 
 use windows_sys::Win32::Foundation::{ERROR_ALREADY_EXISTS, GetLastError};
 use windows_sys::Win32::System::Console::{ATTACH_PARENT_PROCESS, AttachConsole, GetStdHandle, STD_OUTPUT_HANDLE};
@@ -10,6 +9,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{FindWindowW, SW_RESTORE, SetFo
 
 /// Print to the terminal that started us. Does nothing when stdout already goes somewhere (a pipe
 /// from an agent's hook runner or `| more`) or when there is no terminal.
+#[expect(unsafe_code, reason = "console calls: each unsafe block says why it is sound")]
 pub fn attach_parent_console() {
     // SAFETY: GetStdHandle takes a constant and only reads this process's handle table.
     let out = unsafe { GetStdHandle(STD_OUTPUT_HANDLE) };
@@ -20,6 +20,7 @@ pub fn attach_parent_console() {
 }
 
 /// The local time as HH:MM ("checked 14:05").
+#[expect(unsafe_code, reason = "GetLocalTime has no safe wrapper in windows-sys")]
 pub fn local_hhmm() -> String {
     // SAFETY: GetLocalTime only writes the SYSTEMTIME it is given.
     let t = unsafe {
@@ -39,6 +40,7 @@ fn wide(s: &str) -> Vec<u16> {
 /// to the front, so a second `/repo` shows the open one instead of building another (the Linux
 /// build does the same through GApplication). The first caller keeps a named mutex until the
 /// process ends.
+#[expect(unsafe_code, reason = "named mutex and window lookup: each unsafe block says why it is sound")]
 pub fn show_open_window(title: &str) -> bool {
     let name = wide("Local\\slashRepo-window");
     // SAFETY: a null security descriptor and a NUL-terminated name; the handle is deliberately

@@ -26,12 +26,14 @@ fn hook_step(bin: &Path, h: &Path) -> Step {
 fn file_step(path: &Path) -> Step {
     match std::fs::read_to_string(path) {
         Ok(t) if is_ours(&t) => {
+            // lint-allow(flattened-error): the error is a message string shown to the user as is
             std::fs::remove_file(path).map_err(|e| format!("{}: {e}", path.display()))?;
             // a skill is a folder of its own (skills/repo/SKILL.md): an empty one would still be
             // listed. remove_dir only takes an empty folder, so anything else in it stays.
             if path.file_name().is_some_and(|n| n == "SKILL.md")
                 && let Some(dir) = path.parent().filter(|d| d.file_name().is_some_and(|n| n == "repo"))
             {
+                // lint-allow(drop-call-result): remove_dir only succeeds on an empty directory, which is the intent
                 let _ = std::fs::remove_dir(dir);
             }
             Ok(Some(format!("removed {}", path.display())))
@@ -89,6 +91,7 @@ fn trigger_step(h: &Path) -> Step {
 /// The binary, last. Windows cannot delete a running exe but can rename it: then it goes aside.
 fn binary_step(bin: &Path) -> Step {
     if cfg!(windows) {
+        // lint-allow(drop-call-result): the old exe may not exist, removing it is best effort
         let _ = std::fs::remove_file(bin.with_extension("exe.old"));
     }
     match std::fs::remove_file(bin) {
@@ -96,6 +99,7 @@ fn binary_step(bin: &Path) -> Step {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(_) if cfg!(windows) => {
             let old = bin.with_extension("exe.old");
+            // lint-allow(flattened-error): the error is a message string shown to the user as is
             std::fs::rename(bin, &old).map_err(|e| format!("{}: {e}", bin.display()))?;
             Ok(Some(format!("moved {} to {} (it is running: delete that file later)", bin.display(), old.display())))
         }

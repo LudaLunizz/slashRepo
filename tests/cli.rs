@@ -11,7 +11,9 @@ struct TempHome(PathBuf);
 
 impl TempHome {
     fn new(name: &str) -> Self {
+        // lint-allow(fixed-temp-path): the directory name carries the test name and process id
         let p = std::env::temp_dir().join(format!("slashrepo-test-{name}-{}", std::process::id()));
+        // lint-allow(drop-call-result): a leftover directory from an earlier run may not exist
         let _ = std::fs::remove_dir_all(&p);
         std::fs::create_dir_all(p.join("bin")).unwrap();
         // setsid and sh only: agent CLIs on the real PATH must not count as installed
@@ -73,6 +75,7 @@ fn without_home() -> Command {
 
 impl Drop for TempHome {
     fn drop(&mut self) {
+        // lint-allow(drop-call-result): cleanup of a scratch directory is best effort
         let _ = std::fs::remove_dir_all(&self.0);
     }
 }
@@ -239,6 +242,7 @@ fn hook_opens_the_window_and_blocks_only_the_bare_command() {
         (false, false, "fix the bug in repository.py"),
     ];
     for (want_open, want_block, prompt) in cases {
+        // lint-allow(drop-call-result): the marker file may not exist before the first case
         let _ = std::fs::remove_file(&opened);
         let input = serde_json::json!({"prompt": prompt}).to_string();
         let out = h.run(&["hook"], Some(&input), &[("REPO_STATUS", &fake)]);
@@ -254,6 +258,7 @@ fn hook_opens_the_window_and_blocks_only_the_bare_command() {
         assert_eq!((opened.exists(), blocked), (want_open, want_block), "{prompt}");
     }
     // not JSON at all: still exit 0, nothing opened
+    // lint-allow(drop-call-result): the marker file may not exist before this case
     let _ = std::fs::remove_file(&opened);
     let out = h.run(&["hook"], Some("garbage"), &[("REPO_STATUS", &fake)]);
     assert!(out.status.success() && out.stdout.is_empty());

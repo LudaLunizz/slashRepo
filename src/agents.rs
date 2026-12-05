@@ -145,6 +145,7 @@ fn own_file(h: &Path, bin: &Path, i: usize, done: &str) -> Step {
     let Some(old) = a.old_file.map(|f| f(h)) else { return Ok(done.into()) };
     match std::fs::read_to_string(&old) {
         Ok(t) if is_ours(&t) => {
+            // lint-allow(flattened-error): the error is a message string shown to the user as is
             std::fs::remove_file(&old).map_err(|e| format!("{}: {e}", old.display()))?;
             Ok(format!("{done} (moved from {})", old.display()))
         }
@@ -169,6 +170,7 @@ fn claude(h: &Path, bin: &Path) -> Step {
     }
     // the shell hook of 0.4.x is replaced by `repo-status hook`
     if std::fs::read_to_string(old_hook(h)).is_ok_and(|t| t.contains("Repo Status")) {
+        // lint-allow(drop-call-result): the 0.4.x hook may already be gone, so there is nothing to report
         let _ = std::fs::remove_file(old_hook(h));
     }
     Ok(said)
