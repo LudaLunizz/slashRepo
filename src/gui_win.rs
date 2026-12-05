@@ -122,6 +122,7 @@ impl App {
         };
         let snapshot = std::env::var_os("SLASHREPO_SNAPSHOT").map(Into::into);
         // SLASHREPO_SNAPSHOT_TAB=1: the picture shows the second tab
+        // lint-allow(result-to-default): a bad snapshot tab variable means the first tab, debug only
         let current = std::env::var("SLASHREPO_SNAPSHOT_TAB").ok().and_then(|t| t.parse().ok()).unwrap_or(0);
         App { error, snapshot, current, ..App::with_tabs(tabs, Checks::default()) }
     }
@@ -393,7 +394,7 @@ impl App {
             let words = view::fold_text(g.rows.len() - view::FOLD, open);
             ui.horizontal(|ui| {
                 ui.add_space(6.0);
-                if quiet_button(ui, RichText::new(words).color(rgb(view::LINK)), true).clicked() {
+                if quiet_button(ui, RichText::new(words).color(rgb(view::LINK)), /* enabled = */ true).clicked() {
                     act.push(Action::Fold(key));
                 }
             });
@@ -454,7 +455,8 @@ impl App {
                 Self::open_link(ui, egui::Label::new(job), &c.url, &format!("Open {}", c.url));
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     let grey = |glyph: &str| RichText::new(glyph).color(colour(Light::Grey));
-                    if quiet_button(ui, grey("✕"), true).on_hover_text("Remove from this tab").clicked() {
+                    if quiet_button(ui, grey("✕"), /* enabled = */ true).on_hover_text("Remove from this tab").clicked()
+                    {
                         let (repo, tab) = (c.repo.clone(), tab.to_string());
                         act.push(Action::Edit(Box::new(move |l| config::remove_repo(l, &repo, Some(&tab)))));
                     }
@@ -623,11 +625,14 @@ impl eframe::App for App {
 }
 
 fn save_png(file: &std::path::Path, img: &egui::ColorImage) -> Result<(), String> {
+    // lint-allow(flattened-error): the error is a message string shown to the user as is
     let f = std::fs::File::create(file).map_err(|e| e.to_string())?;
     let mut enc = png::Encoder::new(std::io::BufWriter::new(f), img.size[0] as u32, img.size[1] as u32);
     enc.set_color(png::ColorType::Rgba);
     enc.set_depth(png::BitDepth::Eight);
+    // lint-allow(flattened-error): the error is a message string shown to the user as is
     let mut w = enc.write_header().map_err(|e| e.to_string())?;
+    // lint-allow(flattened-error): the error is a message string shown to the user as is
     w.write_image_data(img.as_raw()).map_err(|e| e.to_string())
 }
 
@@ -647,6 +652,7 @@ fn fonts(ctx: &egui::Context) {
     let dir = std::env::var_os("WINDIR").map_or_else(|| "C:\\Windows".into(), std::path::PathBuf::from).join("Fonts");
     let mut defs = egui::FontDefinitions::default();
     let mut load = |name: &str, file: &str| {
+        // lint-allow(swallowed-error): a font file that is missing or unreadable is simply skipped
         let data = std::fs::read(dir.join(file)).ok()?;
         defs.font_data.insert(name.into(), egui::FontData::from_owned(data).into());
         Some(name.to_string())

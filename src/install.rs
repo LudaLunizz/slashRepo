@@ -59,6 +59,7 @@ pub fn has(cmd: &str) -> bool {
 }
 
 fn put(path: &Path, text: &str) -> Res {
+    // lint-allow(flattened-error): the error is a message string shown to the user as is
     write_atomic(path, text.as_bytes(), 0o644).map_err(|e| format!("{}: {e}", path.display()))
 }
 
@@ -127,10 +128,15 @@ fn desktop_exec(bin: &Path) -> String {
 
 /// Copy this binary to `bin` (temp file + rename, so a running old one keeps working).
 fn copy_self(bin: &Path) -> Res {
+    // lint-allow(flattened-error): the error is a message string shown to the user as is
     let me = std::env::current_exe().map_err(|e| e.to_string())?;
-    if std::fs::canonicalize(&me).ok() == std::fs::canonicalize(bin).ok() {
+    // two paths that cannot be resolved are not "the same file": only a resolved match skips the copy
+    if let (Ok(a), Ok(b)) = (std::fs::canonicalize(&me), std::fs::canonicalize(bin))
+        && a == b
+    {
         return Ok(());
     }
+    // lint-allow(flattened-error): the error is a message string shown to the user as is
     let data = std::fs::read(&me).map_err(|e| format!("{}: {e}", me.display()))?;
     swap_in(bin, cfg!(windows), || write_atomic(bin, &data, 0o755))
 }
@@ -142,11 +148,14 @@ fn swap_in(bin: &Path, aside: bool, write: impl FnOnce() -> std::io::Result<()>)
     if aside && bin.exists() {
         // Windows can't replace a running exe, but it can rename it: move the old one aside.
         let old = bin.with_extension("exe.old");
+        // lint-allow(drop-call-result): a leftover old exe may be locked by a running window
         let _ = std::fs::remove_file(&old); // still running from the last update: rename fails below
         std::fs::rename(bin, &old)
+            // lint-allow(flattened-error): the error is a message string shown to the user as is
             .map_err(|e| format!("{}: {e} (close the Repo Status window first)", bin.display()))?;
         moved = Some(old);
     }
+    // lint-allow(flattened-error): the error is a message string shown to the user as is
     write().map_err(|e| {
         // the new one could not be written: the old one goes back, so /repo keeps working
         let back = moved.as_ref().is_some_and(|old| std::fs::rename(old, bin).is_ok());
@@ -171,6 +180,7 @@ fn desktop_entry(bin: &Path, h: &Path) -> Res {
         ),
     )?;
     // the old name (up to 0.5.1) would show a second "Repo Status" in the app menu
+    // lint-allow(drop-call-result): the old desktop file may not exist, nothing to remove
     let _ = std::fs::remove_file(h.join(".local/share/applications/repo-status.desktop"));
     Ok(())
 }
@@ -180,6 +190,7 @@ fn desktop_entry(bin: &Path, h: &Path) -> Res {
 fn start_menu_entry(bin: &Path, h: &Path) -> Res {
     let lnk = start_menu_link(h);
     let programs = lnk.parent().unwrap_or(h);
+    // lint-allow(flattened-error): the error is a message string shown to the user as is
     std::fs::create_dir_all(programs).map_err(|e| format!("{}: {e}", programs.display()))?;
     let script = "$s = (New-Object -ComObject WScript.Shell).CreateShortcut($env:SLASHREPO_LNK); \
                   $s.TargetPath = $env:SLASHREPO_EXE; $s.Description = 'Where each of your repos stands'; $s.Save()";
@@ -256,7 +267,9 @@ mod tests {
 
     #[test]
     fn a_failed_update_puts_the_old_program_back() {
+        // lint-allow(fixed-temp-path): the directory name carries this process id and a test name
         let dir = std::env::temp_dir().join(format!("slashrepo-swap-test-{}", std::process::id()));
+        // lint-allow(drop-call-result): a leftover directory from an earlier run may not exist
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let bin = dir.join("repo-status.exe");
@@ -269,6 +282,7 @@ mod tests {
         swap_in(&bin, true, || std::fs::write(&bin, "new")).unwrap();
         assert_eq!(std::fs::read_to_string(&bin).unwrap(), "new");
         assert_eq!(std::fs::read_to_string(bin.with_extension("exe.old")).unwrap(), "old");
+        // lint-allow(drop-call-result): cleanup of a scratch directory is best effort
         let _ = std::fs::remove_dir_all(&dir);
     }
 

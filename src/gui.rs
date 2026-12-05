@@ -234,7 +234,7 @@ fn card(ui: &Rc<Ui>, c: &CardView, tab: &str) -> gtk::Box {
     let top = hbox(8);
     top.append(&dot(c.dot));
     let (owner, name) = view::split_name(&c.repo);
-    let title = label(&format!("{}<b>{}</b>", muted(owner), esc(name)), false);
+    let title = label(&format!("{}<b>{}</b>", muted(owner), esc(name)), /* selectable = */ false);
     title.set_ellipsize(pango::EllipsizeMode::Middle);
     title.set_wrap(false);
     top.append(&link(ui, &title, &c.url, &format!("Open {}", c.url), "sr-name"));
@@ -267,12 +267,12 @@ fn card(ui: &Rc<Ui>, c: &CardView, tab: &str) -> gtk::Box {
         return bx;
     }
     if let Some(e) = &c.error {
-        let lb = label(&esc(e), true);
+        let lb = label(&esc(e), /* selectable = */ true);
         lb.add_css_class("sr-error");
         bx.append(&lb);
     }
     if !c.facts.is_empty() {
-        bx.append(&label(&facts_markup(c), true));
+        bx.append(&label(&facts_markup(c), /* selectable = */ true));
     }
     for g in &c.groups {
         bx.append(&group(ui, &c.repo, g));
@@ -280,7 +280,7 @@ fn card(ui: &Rc<Ui>, c: &CardView, tab: &str) -> gtk::Box {
     // the to-do on the left, live/private in the bottom-right corner beside it (no extra line)
     let foot = hbox(8);
     if c.clear {
-        let ok = label(&format!("✓ {}", view::NOTHING_TO_DO), true);
+        let ok = label(&format!("✓ {}", view::NOTHING_TO_DO), /* selectable = */ true);
         ok.add_css_class("sr-clear");
         ok.set_hexpand(true);
         ok.set_valign(gtk::Align::Center);
@@ -293,7 +293,7 @@ fn card(ui: &Rc<Ui>, c: &CardView, tab: &str) -> gtk::Box {
             .css_classes(["sr-todo".to_string(), tone(c.dot)])
             .build();
         for t in &c.todo {
-            todo.append(&label(&format!("→ {}", esc(t)), true));
+            todo.append(&label(&format!("→ {}", esc(t)), /* selectable = */ true));
         }
         foot.append(&todo);
     }
@@ -402,6 +402,7 @@ fn render(ui: &Rc<Ui>) {
         let stamp =
             glib::DateTime::now_local().and_then(|t| t.format("%H:%M")).map_or_else(|_| String::new(), String::from);
         ui.checks.borrow_mut().apply(done, stamp);
+        // lint-allow(blocking-transitive): reads one small local list on the GTK main loop, deliberately
         render(&ui);
     });
 }

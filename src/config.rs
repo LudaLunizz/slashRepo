@@ -489,7 +489,9 @@ mod tests {
 
     #[test]
     fn only_a_missing_file_counts_as_missing() {
+        // lint-allow(fixed-temp-path): the directory name carries this process id and a test name
         let dir = std::env::temp_dir().join(format!("slashrepo-config-test-{}", std::process::id()));
+        // lint-allow(drop-call-result): a leftover directory from an earlier run may not exist
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         // no file: the one case that starts from the generated list
@@ -510,6 +512,7 @@ mod tests {
         let lines = read_lines_at(&bom).unwrap().unwrap();
         assert_eq!(lines, v(&["[Work]\n", "me/a\n"]));
         assert_eq!(parse(&lines)[0].name, "Work");
+        // lint-allow(drop-call-result): cleanup of a scratch directory is best effort
         let _ = std::fs::remove_dir_all(&dir);
     }
 

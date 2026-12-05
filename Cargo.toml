@@ -46,7 +46,7 @@ lto = "thin"
 strip = true
 
 [lints.rust]
-# deny, not forbid: src/win.rs needs two console calls (each marked)
+# deny, not forbid: src/win.rs needs a few Win32 calls (each fn carries an #[expect] with its reason)
 unsafe_code = "deny"
 
 [lints.clippy]

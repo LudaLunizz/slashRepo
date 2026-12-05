@@ -31,7 +31,7 @@ pub mod palette {
     use super::Rgb;
     /// the window
     pub const BG: Rgb = (0x15, 0x18, 0x1c);
-    /// a card
+    /// the card background, one step lighter than the window
     pub const CARD: Rgb = (0x1d, 0x21, 0x26);
     /// buttons, the open tab, a row under the pointer
     pub const RAISED: Rgb = (0x27, 0x2c, 0x33);

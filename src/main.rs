@@ -117,6 +117,7 @@ pub fn write_atomic(path: &Path, data: &[u8], mode: u32) -> std::io::Result<()> 
     let mut name = path.file_name().unwrap_or_default().to_os_string();
     name.push(format!(".tmp{}", std::process::id()));
     let tmp = path.with_file_name(name);
+    // lint-allow(drop-call-result): a stale temp file may not exist, create_new then decides
     let _ = std::fs::remove_file(&tmp);
     let written = (|| {
         let mut opts = std::fs::OpenOptions::new();
@@ -131,6 +132,7 @@ pub fn write_atomic(path: &Path, data: &[u8], mode: u32) -> std::io::Result<()> 
         std::fs::rename(&tmp, path)
     })();
     if written.is_err() {
+        // lint-allow(drop-call-result): the write error is returned, removing the temp file is best effort
         let _ = std::fs::remove_file(&tmp);
         return written;
     }
@@ -145,6 +147,7 @@ fn sync_dir(path: &Path) {
     if let Some(dir) = path.parent() {
         let dir = if dir.as_os_str().is_empty() { Path::new(".") } else { dir };
         if let Ok(d) = std::fs::File::open(dir) {
+            // lint-allow(drop-call-result): a failed directory sync cannot be repaired here
             let _ = d.sync_all();
         }
     }
@@ -157,6 +160,7 @@ pub fn mode_of(path: &Path) -> Option<u32> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
+        // lint-allow(swallowed-error): a missing or unreadable file keeps the default mode
         std::fs::metadata(path).ok().map(|m| m.permissions().mode() & 0o777)
     }
     #[cfg(not(unix))]
@@ -170,6 +174,7 @@ pub fn mode_of(path: &Path) -> Option<u32> {
 /// symlink (the file it points to is replaced) and the file keeps its mode; `default_mode` is for a
 /// new file.
 pub fn write_atomic_keep(path: &Path, data: &[u8], default_mode: u32) -> std::io::Result<()> {
+    // lint-allow(swallowed-error): a file that does not exist yet has nothing to resolve
     let real = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
     write_atomic(&real, data, mode_of(&real).unwrap_or(default_mode))
 }

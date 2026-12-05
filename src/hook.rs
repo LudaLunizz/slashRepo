@@ -77,6 +77,7 @@ pub fn run(window: &Path) {
     let prompt = serde_json::from_str::<serde_json::Value>(&input)
         .ok()
         .and_then(|v| v.get("prompt")?.as_str().map(String::from))
+        // lint-allow(result-to-default): a prompt that is not JSON opens nothing and passes through
         .unwrap_or_default();
     let (open_it, block) = decide(&prompt);
     let opened = open_it && open(window);

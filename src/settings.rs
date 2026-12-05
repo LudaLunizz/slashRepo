@@ -36,6 +36,7 @@ impl Settings {
             Err(e) => return Err(format!("{}: {e}", path.display())),
         };
         let value =
+            // lint-allow(flattened-error): the error is a message string shown to the user as is
             serde_json::from_str(before.as_deref().unwrap_or("{}")).map_err(|e| format!("{}: {e}", path.display()))?;
         Ok(Settings { path, backup, before, value })
     }
@@ -47,6 +48,7 @@ impl Settings {
     /// Write the change, if there is one. Returns the backup made of the old file (None: nothing
     /// written, or there was no old file).
     pub fn save(&self) -> Result<Option<PathBuf>, String> {
+        // lint-allow(flattened-error): the error is a message string shown to the user as is
         let out = serde_json::to_string_pretty(&self.value).map_err(|e| e.to_string())? + "\n";
         if self.before.as_deref() == Some(out.as_str()) {
             return Ok(None);
@@ -54,10 +56,12 @@ impl Settings {
         let mut backup = None;
         if let Some(old) = &self.before {
             let mode = mode_of(&self.path).unwrap_or(0o644);
+            // lint-allow(flattened-error): the error is a message string shown to the user as is
             write_atomic(&self.backup, old.as_bytes(), mode).map_err(|e| format!("{}: {e}", self.backup.display()))?;
             backup = Some(self.backup.clone());
         }
         // temp file + rename: a failure never leaves settings.json empty
+        // lint-allow(flattened-error): the error is a message string shown to the user as is
         write_atomic_keep(&self.path, out.as_bytes(), 0o644).map_err(|e| format!("{}: {e}", self.path.display()))?;
         Ok(backup)
     }
