@@ -69,7 +69,7 @@ pub fn border(visibility: Option<Light>) -> Rgb {
 }
 
 /// GTK css and markup colours (the egui window takes the numbers)
-#[cfg_attr(windows, allow(dead_code))]
+#[cfg(any(not(windows), test))]
 pub fn hex((r, g, b): Rgb) -> String {
     format!("#{r:02x}{g:02x}{b:02x}")
 }

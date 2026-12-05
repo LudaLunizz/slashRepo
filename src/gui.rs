@@ -748,7 +748,9 @@ fn activate(app: &gtk::Application, shown: &RefCell<Weak<Ui>>) {
             show_error(&ui, &view::edit_failed(&e));
             return;
         }
-        if let Some(i) = config::load_tabs().unwrap_or_default().iter().position(|t| t.name == name) {
+        if let Ok(tabs) = config::load_tabs()
+            && let Some(i) = tabs.iter().position(|t| t.name == name)
+        {
             ui.current.set(i);
             ui.scroll.vadjustment().set_value(0.0);
         }
