@@ -84,6 +84,8 @@ git clone https://github.com/LudaLunizz/slashRepo
 cd slashRepo && ./install.sh
 ```
 
+After an update, a window that is still open restarts on the new version at the next `/repo`.
+
 **Windows 10/11 (x86_64):** `gh` logged in. Nothing else: one `.exe`, no runtime to install.
 
 ```powershell

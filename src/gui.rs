@@ -534,8 +534,15 @@ fn css() -> String {
 /// `shown` points at the open window's state. Every `/repo` activates the app again; a second
 /// activation (GApplication hands it to the running process) shows the window that is there,
 /// and refreshes it unless a check is still running, as the Refresh button would.
-fn activate(app: &gtk::Application, shown: &RefCell<Weak<Ui>>) {
+fn activate(app: &gtk::Application, shown: &RefCell<Weak<Ui>>, exe: &Option<Exe>, restart: &Cell<bool>) {
     if let Some(open) = app.windows().first() {
+        // an install replaced the program: quit, and run() starts the new one, so the window never
+        // keeps showing what the old code did (the README link was missing on every card that way)
+        if exe.as_ref().is_some_and(Exe::replaced) {
+            restart.set(true);
+            app.quit();
+            return;
+        }
         open.present();
         if let Some(ui) = shown.borrow().upgrade() {
             ui.refresh();
@@ -802,7 +809,64 @@ pub fn run() -> ExitCode {
     let id = if crate::demo::on() { format!("{}.Demo", crate::APP_ID) } else { crate::APP_ID.to_string() };
     let app = gtk::Application::builder().application_id(id).build();
     let shown = RefCell::new(Weak::new());
-    app.connect_activate(move |app| activate(app, &shown));
+    let exe = Exe::now();
+    let restart = Rc::new(Cell::new(false));
+    let again = restart.clone();
+    let path = exe.as_ref().map(|e| e.path.clone());
+    app.connect_activate(move |app| activate(app, &shown, &exe, &again));
     let code = app.run_with_args::<&str>(&[]);
+    if let (true, Some(path)) = (restart.get(), path) {
+        use std::os::unix::process::CommandExt;
+        // exec only returns on failure; the args keep --demo
+        let e = std::process::Command::new(&path).args(std::env::args_os().skip(1)).exec();
+        eprintln!("repo-status: could not start the updated {}: {e}", path.display());
+        return ExitCode::FAILURE;
+    }
     if code == glib::ExitCode::SUCCESS { ExitCode::SUCCESS } else { ExitCode::FAILURE }
+}
+
+/// The program file this process started from. An install writes a new file and renames it over
+/// the old one, so the path then points at another inode while this process runs the old code.
+struct Exe {
+    path: std::path::PathBuf,
+    id: (u64, u64),
+}
+
+impl Exe {
+    fn now() -> Option<Exe> {
+        let path = std::env::current_exe().ok()?;
+        let id = Self::id(&path)?;
+        Some(Exe { path, id })
+    }
+
+    fn id(path: &std::path::Path) -> Option<(u64, u64)> {
+        use std::os::unix::fs::MetadataExt;
+        std::fs::metadata(path).ok().map(|m| (m.dev(), m.ino()))
+    }
+
+    /// A missing file (mid-install, or uninstalled) is not a reason to restart.
+    fn replaced(&self) -> bool {
+        Self::id(&self.path).is_some_and(|id| id != self.id)
+    }
+}
+
+#[cfg(test)]
+mod exe_tests {
+    use super::Exe;
+
+    #[test]
+    fn a_renamed_over_file_counts_as_replaced() {
+        let dir = std::env::temp_dir().join(format!("sr-exe-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("repo-status");
+        std::fs::write(&path, "old").unwrap();
+        let e = Exe { id: Exe::id(&path).unwrap(), path: path.clone() };
+        assert!(!e.replaced());
+        std::fs::write(dir.join("new"), "new").unwrap();
+        std::fs::rename(dir.join("new"), &path).unwrap();
+        assert!(e.replaced());
+        std::fs::remove_file(&path).unwrap();
+        assert!(!e.replaced(), "a missing file is not an update");
+        std::fs::remove_dir(&dir).unwrap();
+    }
 }
