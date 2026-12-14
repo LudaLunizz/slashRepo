@@ -63,7 +63,8 @@ The pills at the top of the window count the dots over all your tabs: how many r
 | 🟠 orange | Something to do: a PR to review, commits waiting for a release, issues to triage |
 | 🔴 red | Fix first: CI is failing on the default branch, there is a security alert, or the check itself failed |
 
-Every name, pull request and issue opens in your browser with a click.
+Every name, pull request and issue opens in your browser with a click. A GitHub repo name opens at the
+top of its README.
 
 ## Try it first
 

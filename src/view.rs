@@ -271,12 +271,17 @@ fn groups(d: &Fetched) -> Vec<Group> {
     out
 }
 
+/// GitHub's own README anchor, so a click on the name lands at the top of the README.
+fn readme(url: String) -> String {
+    if url.starts_with("https://github.com/") { url + "#readme-ov-file" } else { url }
+}
+
 fn card_view(repo: &str, c: Option<&Card>, mine: bool, pos: usize, count: usize) -> CardView {
     let url = c.and_then(Card::ok).map(|d| d.url.clone()).filter(|u| !u.is_empty());
     let mut v = CardView {
         repo: repo.into(),
         dot: c.map_or(Light::Grey, Card::light),
-        url: url.unwrap_or_else(|| report::web_url(repo)),
+        url: readme(url.unwrap_or_else(|| report::web_url(repo))),
         checking: c.is_none(),
         error: None,
         facts: vec![],
@@ -512,7 +517,7 @@ mod tests {
         assert_eq!((a.can_up, a.can_down), (false, true));
         assert_eq!((v.cards[1].can_up, v.cards[1].can_down), (true, true));
         assert_eq!((v.cards[2].can_up, v.cards[2].can_down), (true, false));
-        assert_eq!(a.url, "https://github.com/o/a");
+        assert_eq!(a.url, "https://github.com/o/a#readme-ov-file");
         assert_eq!(a.visibility, Some(("private", Light::Blue)));
         let said: Vec<String> = a.facts.iter().map(|f| format!("{} {}", f.label, f.value)).collect();
         assert_eq!(said, ["release none yet", "CI on main passing", "last push ?", "★ 1", "forks 0"]);
@@ -530,7 +535,7 @@ mod tests {
         assert_eq!((a.clear, a.todo.as_slice()), (false, ["3 open issue(s) to triage".to_string()].as_slice()));
         // still checking: grey, a guessed page, nothing else
         let b = &v.cards[1];
-        assert_eq!((b.dot, b.checking, b.url.as_str()), (Light::Grey, true, "https://github.com/o/b"));
+        assert_eq!((b.dot, b.checking, b.url.as_str()), (Light::Grey, true, "https://github.com/o/b#readme-ov-file"));
         assert!(b.facts.is_empty() && b.todo.is_empty() && !b.clear);
         assert_eq!(v.dot, Light::Orange);
     }
