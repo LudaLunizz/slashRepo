@@ -38,7 +38,7 @@ alerts and a short to-do for every repo, checked again each time you open it.
 A hook opens the window the moment you press Enter and stops the prompt before it reaches the model:
 no turn, no reply, no tokens.
 
-That is Claude Code. opencode, Gemini CLI, Codex and Antigravity have no way to stop a prompt, so their
+That is Claude Code, Codex and Gemini CLI. opencode and Antigravity have no way to stop a prompt, so their
 `/repo` still costs one short model turn. The repo info itself costs nothing in any of them.
 
 | Without slashRepo | With slashRepo |
@@ -107,13 +107,13 @@ Then it hooks into every agent it finds.
 |---|---|---|
 | **Claude Code** | `/repo` or "repo check" | **0**: the prompt never reaches the model |
 | **opencode** | `/repo` | **0** (a few for the one-line reply) |
-| **Gemini CLI** | `/repo` | **0** (a few for the one-line reply) |
-| **Codex** | `$repo` | **0** (a few for one command) |
+| **Gemini CLI** | "repo check" or `/repo` | **0**: "repo check" never reaches the model (`/repo`: see [Limits](#limits)) |
+| **Codex** | `$repo` or "repo check" | **0**: the prompt never reaches the model (after you trust the hook once in `/hooks`) |
 | **Antigravity** | `/repo` | **0** (a few for one command) |
 
-One install, all agents. The report itself never reaches the model in any of them. Only Claude Code can
-drop the prompt before the model sees it, so only there nothing at all is spent; the others still take one
-short turn to run the command. Runs in a sandbox too: see [Agents in a sandbox](#agents-in-a-sandbox).
+One install, all agents. The report itself never reaches the model in any of them. Claude Code, Codex and
+Gemini CLI drop the prompt before the model sees it, so there nothing at all is spent; opencode and
+Antigravity still take one short turn to run the command. Runs in a sandbox too: see [Agents in a sandbox](#agents-in-a-sandbox).
 Which agents have actually been run is under [Limits](#limits).
 
 ## Tabs
@@ -198,17 +198,25 @@ file (`--trigger` is Linux only).
 
 ## Limits
 
-- **The hook** opens the window when a prompt says `repo check` or `check the repos` as whole words, or has
-  a line that starts with `/repo`. A prompt that is only that is blocked; a longer one goes through to the
+- **The hook** (Claude Code, Codex, Gemini CLI) opens the window when a prompt says `repo check` or
+  `check the repos` as whole words, or has a line that starts with `/repo` or `$repo`. A prompt that is only that is blocked; a longer one goes through to the
   model with the window opened beside it. If the window cannot be started, nothing is blocked.
 - **Lists are capped:** up to 30 open PRs (MRs) and 30 issues per repo; the window says how many more
   there are ("N more on the forge"), `--text` ends the list with an "and N more" line.
 - **Tested with:** Claude Code and opencode have been run with `/repo`. Gemini CLI, Codex and Antigravity
-  have not: their files were checked against each agent's own docs on 26 Nov 2026
+  have not: their files were checked against each agent's own docs on 26 Nov 2026, the Codex and Gemini
+  CLI hooks on 17 Dec 2026
   ([Gemini CLI](https://github.com/google-gemini/gemini-cli/blob/main/docs/cli/custom-commands.md),
+  [Gemini CLI hooks](https://geminicli.com/docs/hooks/),
   [Codex](https://learn.chatgpt.com/docs/build-skills),
+  [Codex hooks](https://learn.chatgpt.com/docs/hooks),
   [Antigravity](https://antigravity.google/docs/skills.md)). None of these docs gives the Windows paths.
   If one of them does not work for you, please open an issue.
+- **Gemini CLI `/repo`:** whether its hook sees `/repo` itself or the command's expanded text is not in
+  its docs. In the first case `/repo` costs 0 tokens like "repo check"; in the second the command runs
+  as before. "repo check" always goes to the hook.
+- **Codex trusts hooks by hand:** a new or changed hook runs only after you trust it once in `/hooks`.
+  Until then `$repo` runs the skill (one short turn).
 - **Gemini CLI asks first:** it shows the shell command in `/repo` and waits for your OK before it runs it,
   unless a [policy](https://github.com/google-gemini/gemini-cli/blob/main/docs/reference/policy-engine.md)
   in `~/.gemini/policies/` allows it. slashRepo does not write one for you.
@@ -230,8 +238,8 @@ under `~/.local/share`), and for each agent it finds:
 |---|---|
 | Claude Code | `~/.claude/commands/repo.md`, a hook in `~/.claude/settings.json` (copy of the old file: `settings.json.bak-slashrepo`) |
 | opencode | `~/.config/opencode/commands/repo.md`, or under `$XDG_CONFIG_HOME/opencode` when that is set (an older `command/repo.md` of ours is taken away) |
-| Gemini CLI | `~/.gemini/commands/repo.toml` |
-| Codex | `~/.agents/skills/repo/SKILL.md` |
+| Gemini CLI | `~/.gemini/commands/repo.toml`, a `BeforeAgent` hook in `~/.gemini/settings.json` (copy: `settings.json.bak-slashrepo`) |
+| Codex | `~/.agents/skills/repo/SKILL.md`, a `UserPromptSubmit` hook in `~/.codex/hooks.json` or `$CODEX_HOME/hooks.json` (copy: `hooks.json.bak-slashrepo`) |
 | Antigravity | `~/.gemini/config/skills/repo/SKILL.md` |
 
 With `--trigger`: two units in `~/.config/systemd/user/` and the trigger file. On Windows: the exe in
@@ -260,8 +268,8 @@ With `--trigger`: two units in `~/.config/systemd/user/` and the trigger file. O
   In PowerShell or cmd, add `| more` to `repo-status --text` (Windows doesn't wait for a windowed program);
   Git Bash needs nothing extra. The sandbox trigger (`--trigger`) is Linux only.
 - **Install and uninstall are tidy.** `install` leaves a `/repo` command or skill of your own alone (it only
-  replaces files that call `repo-status`), keeps a copy of `settings.json` from before each change, and
-  says what it did per agent. `repo-status uninstall` takes it all out again (hook, command files,
+  replaces files that call `repo-status`), keeps a copy of each agent's settings file from before each change, and
+  says what it did per agent. `repo-status uninstall` takes it all out again (hooks, command files,
   menu entry, program) and keeps your repo list.
 - **Read-only.** It looks at your repos and changes nothing on them.
 - **MIT licensed.** Fork it, ship it, do what you want.

@@ -23,7 +23,7 @@ pub struct Agent {
     pub file: fn(&Path) -> PathBuf,
     /// where older versions of slashRepo put that file; ours there is taken away
     pub old_file: Option<fn(&Path) -> PathBuf>,
-    /// write /repo (Claude Code: and the prompt hook)
+    /// write /repo (Claude Code, Codex, Gemini CLI: and the prompt hook)
     install: fn(&Path, &Path) -> Step,
 }
 
@@ -57,21 +57,22 @@ pub const AGENTS: [Agent; 5] = [
         old_file: Some(|h| opencode_dir(h).join("command/repo.md")),
         install: |h, bin| own_file(h, bin, 1, "/repo"),
     },
-    // the command runs repo-status itself (asks once before it runs a shell command)
+    // the command runs repo-status itself (asks once before it runs a shell command), + a
+    // BeforeAgent hook that opens the window for a bare /repo or "repo check" (0 tokens)
     Agent {
         name: "Gemini CLI",
         found: |h| h.join(".gemini/settings.json").is_file() || has("gemini"),
         file: |h| h.join(".gemini/commands/repo.toml"),
         old_file: None,
-        install: |h, bin| own_file(h, bin, 2, "/repo"),
+        install: |h, bin| with_hook(own_file(h, bin, 2, "/repo"), &HOOKS[2], h, bin),
     },
-    // a "repo" skill; the agent runs the one command (the report stays 0 tokens)
+    // a "repo" skill + a UserPromptSubmit hook that opens the window for a bare `$repo` (0 tokens)
     Agent {
         name: "Codex",
-        found: |h| h.join(".codex").is_dir() || has("codex"),
+        found: |h| codex_dir(h).is_dir() || has("codex"),
         file: |h| h.join(".agents/skills/repo/SKILL.md"),
         old_file: None,
-        install: |h, bin| own_file(h, bin, 3, "$repo (or pick it in /skills)"),
+        install: |h, bin| with_hook(own_file(h, bin, 3, "$repo (or pick it in /skills)"), &HOOKS[1], h, bin),
     },
     Agent {
         name: "Antigravity",
@@ -85,6 +86,58 @@ pub const AGENTS: [Agent; 5] = [
         install: |h, bin| own_file(h, bin, 4, "/repo"),
     },
 ];
+
+/// Where an agent keeps the prompt hook: its JSON file, the event that sees the prompt before the
+/// model does, and the timeout in that agent's unit. All three run `repo-status hook`, whose
+/// `{"decision":"block"}` each of them takes as "drop this prompt".
+pub struct HookSpot {
+    pub agent: &'static str,
+    pub file: fn(&Path) -> PathBuf,
+    pub event: &'static str,
+    timeout: u64,
+}
+
+pub const HOOKS: [HookSpot; 3] = [
+    HookSpot { agent: "Claude Code", file: settings::path, event: "UserPromptSubmit", timeout: 5 },
+    // a user hook: Codex runs it only after you trust it once in /hooks
+    HookSpot { agent: "Codex", file: |h| codex_dir(h).join("hooks.json"), event: "UserPromptSubmit", timeout: 5 },
+    // Gemini CLI counts the timeout in milliseconds
+    HookSpot { agent: "Gemini CLI", file: |h| h.join(".gemini/settings.json"), event: "BeforeAgent", timeout: 5000 },
+];
+
+/// Put our hook in `spot`'s file. The file is read and changed in memory before anything is
+/// written, so a broken one changes nothing. Returns the backup made of the old file, if any.
+pub fn add_hook(spot: &HookSpot, h: &Path, bin: &Path) -> Result<Option<PathBuf>, String> {
+    let mut s = Settings::of((spot.file)(h))?;
+    let [command, old] = our_hooks(h, bin);
+    // lint-allow(flattened-error): the error is a message string shown to the user as is
+    settings::add_hook(&mut s.value, spot.event, &command, &old, spot.timeout)
+        .map_err(|e| format!("{}: {e}", s.path().display()))?;
+    s.save()
+}
+
+/// /repo was written (`done`); now the hook. A hook that cannot be added fails the step but leaves /repo.
+fn with_hook(done: Step, spot: &HookSpot, h: &Path, bin: &Path) -> Step {
+    let done = done?;
+    match add_hook(spot, h, bin) {
+        Ok(backup) => {
+            let mut said = format!("{done} + prompt hook");
+            if spot.agent == "Codex" {
+                said += " (trust it once in Codex: /hooks)";
+            }
+            if let Some(b) = backup {
+                said += &format!("  (backup: {})", b.display());
+            }
+            Ok(said)
+        }
+        Err(e) => Err(format!("{done} is set up, but the prompt hook is not: {e}")),
+    }
+}
+
+/// Codex's home: $CODEX_HOME when that is an absolute path, else ~/.codex.
+fn codex_dir(h: &Path) -> PathBuf {
+    std::env::var_os("CODEX_HOME").map(PathBuf::from).filter(|p| p.is_absolute()).unwrap_or_else(|| h.join(".codex"))
+}
 
 /// opencode's config folder ($XDG_CONFIG_HOME/opencode, default ~/.config/opencode).
 fn opencode_dir(h: &Path) -> PathBuf {
@@ -153,19 +206,16 @@ fn own_file(h: &Path, bin: &Path, i: usize, done: &str) -> Step {
     }
 }
 
-/// /repo + the prompt hook. settings.json is read and changed in memory before anything is written,
-/// so a broken one changes nothing.
+/// /repo + the prompt hook. The hook goes in first: a broken settings.json changes nothing at all.
 fn claude(h: &Path, bin: &Path) -> Step {
-    let mut s = Settings::read(h)?;
-    let [command, old] = our_hooks(h, bin);
-    settings::add_hook(&mut s.value, &command, &old)?;
+    let backup = add_hook(&HOOKS[0], h, bin)?;
     let file = (AGENTS[0].file)(h);
     let mut said = String::from("/repo");
     if !put_ours(&file, &text(0, bin))? {
         said =
             format!("kept your own {} (it does not call repo-status); the hook still opens the window", file.display());
     }
-    if let Some(backup) = s.save()? {
+    if let Some(backup) = backup {
         said += &format!("  (settings backup: {})", backup.display());
     }
     // the shell hook of 0.4.x is replaced by `repo-status hook`

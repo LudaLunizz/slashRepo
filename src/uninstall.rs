@@ -1,11 +1,11 @@
-//! `repo-status uninstall`: undo `install`. Takes out the hook entry in Claude Code's settings.json
-//! (backup first, everything else in the file stays), the command and skill files that are ours, the
+//! `repo-status uninstall`: undo `install`. Takes out our hook entry in Claude Code's and Gemini CLI's
+//! settings.json and Codex's hooks.json (backup first, everything else in the file stays), the command and skill files that are ours, the
 //! desktop or Start Menu entry and icon, the systemd units of `--trigger` and the binary. It keeps
 //! your repos list, the trigger file and any file that is not ours. Safe to run again.
 
 use std::path::Path;
 
-use crate::agents::{AGENTS, our_hooks};
+use crate::agents::{AGENTS, HOOKS, HookSpot, our_hooks};
 use crate::home;
 use crate::install::{bin_path, desktop_files, home_var, is_ours, start_menu_link, units_dir};
 use crate::settings::{self, Settings};
@@ -13,9 +13,13 @@ use crate::settings::{self, Settings};
 /// What a step did (None: nothing there to do), or why it failed.
 type Step = Result<Option<String>, String>;
 
-fn hook_step(bin: &Path, h: &Path) -> Step {
-    let mut s = Settings::read(h)?;
-    if settings::remove_hook(&mut s.value, &our_hooks(h, bin)) == 0 {
+fn hook_step(spot: &HookSpot, bin: &Path, h: &Path) -> Step {
+    let file = (spot.file)(h);
+    if !file.exists() {
+        return Ok(None);
+    }
+    let mut s = Settings::of(file)?;
+    if settings::remove_hook(&mut s.value, spot.event, &our_hooks(h, bin)) == 0 {
         return Ok(None);
     }
     let backup = s.save()?.map_or_else(String::new, |b| format!(" (backup: {})", b.display()));
@@ -122,7 +126,8 @@ pub fn run() -> Result<(), String> {
     }
     let h = home();
     let bin = bin_path(&h);
-    let mut steps: Vec<(String, Step)> = vec![("Claude Code hook".into(), hook_step(&bin, &h))];
+    let mut steps: Vec<(String, Step)> =
+        HOOKS.iter().map(|s| (format!("{} hook", s.agent), hook_step(s, &bin, &h))).collect();
     for a in &AGENTS {
         steps.push((a.name.into(), file_step(&(a.file)(&h))));
         if let Some(old) = a.old_file {
