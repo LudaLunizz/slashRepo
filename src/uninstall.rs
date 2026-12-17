@@ -1,11 +1,11 @@
 //! `repo-status uninstall`: undo `install`. Takes out our hook entry in Claude Code's and Gemini CLI's
-//! settings.json and Codex's hooks.json (backup first, everything else in the file stays), the command and skill files that are ours, the
+//! settings.json and Codex's hooks.json (backup first, everything else in the file stays), the command, skill and opencode plugin files that are ours, the
 //! desktop or Start Menu entry and icon, the systemd units of `--trigger` and the binary. It keeps
 //! your repos list, the trigger file and any file that is not ours. Safe to run again.
 
 use std::path::Path;
 
-use crate::agents::{AGENTS, HOOKS, HookSpot, our_hooks};
+use crate::agents::{AGENTS, HOOKS, HookSpot, opencode_plugin, our_hooks};
 use crate::home;
 use crate::install::{bin_path, desktop_files, home_var, is_ours, start_menu_link, units_dir};
 use crate::settings::{self, Settings};
@@ -128,6 +128,7 @@ pub fn run() -> Result<(), String> {
     let bin = bin_path(&h);
     let mut steps: Vec<(String, Step)> =
         HOOKS.iter().map(|s| (format!("{} hook", s.agent), hook_step(s, &bin, &h))).collect();
+    steps.push(("opencode plugin".into(), file_step(&opencode_plugin(&h))));
     for a in &AGENTS {
         steps.push((a.name.into(), file_step(&(a.file)(&h))));
         if let Some(old) = a.old_file {

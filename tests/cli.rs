@@ -345,6 +345,7 @@ fn install_sets_up_each_agent_present_and_only_those() {
     for f in own.into_iter().chain([
         ".claude/commands/repo.md",
         ".config/opencode/commands/repo.md",
+        ".config/opencode/plugins/slashrepo.js",
         ".gemini/commands/repo.toml",
         ".agents/skills/repo/SKILL.md",
         ".gemini/config/skills/repo/SKILL.md",
@@ -388,7 +389,7 @@ fn install_sets_up_each_agent_present_and_only_those() {
     let bare = TempHome::new("install-bare");
     assert!(bare.run(&["install"], None, &[]).status.success());
     assert!(bare.path(own[0]).exists());
-    for d in [".claude", ".config/opencode", ".gemini", ".agents", ".codex"] {
+    for d in [".claude", ".config/opencode", ".gemini", ".agents", ".codex", ".copilot"] {
         assert!(!bare.path(d).exists(), "bare: made {d}");
     }
 }
@@ -405,6 +406,18 @@ fn install_finds_the_antigravity_cli_on_its_own() {
 }
 
 #[test]
+fn install_gives_copilot_cli_the_shared_skill() {
+    let h = TempHome::new("install-copilot");
+    std::fs::create_dir_all(h.path(".copilot")).unwrap();
+    let out = h.run(&["install"], None, &[]);
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert!(String::from_utf8_lossy(&out.stdout).contains("Copilot CLI"), "{:?}", out.stdout);
+    assert!(read(&h.path(".agents/skills/repo/SKILL.md")).contains("repo-status"));
+    // only Copilot was there: no Codex hook
+    assert!(!h.path(".codex").exists());
+}
+
+#[test]
 fn install_never_overwrites_a_command_file_that_is_not_ours() {
     let h = TempHome::new("install-own");
     for d in [".claude/commands", ".config/opencode/commands"] {
@@ -417,6 +430,8 @@ fn install_never_overwrites_a_command_file_that_is_not_ours() {
     assert!(String::from_utf8_lossy(&out.stdout).contains("kept your own"), "{:?}", out.stdout);
     assert_eq!(read(&h.path(".claude/commands/repo.md")), "my own /repo: list my todos\n");
     assert_eq!(read(&h.path(".config/opencode/commands/repo.md")), "# mine\nsummarise the repo\n");
+    // the plugin would stop the user's own /repo, so it stays out
+    assert!(!h.path(".config/opencode/plugins/slashrepo.js").exists());
     // the hook does not depend on the command file
     assert!(read(&h.path(".claude/settings.json")).contains(" hook"));
     // a file from an older slashRepo (it calls repo-status) is updated
@@ -638,6 +653,7 @@ fn uninstall_undoes_install_and_keeps_what_is_not_ours() {
         ".claude/commands/repo.md",
         ".config/opencode/commands/repo.md",
         ".config/opencode/command/repo.md",
+        ".config/opencode/plugins/slashrepo.js",
         ".agents/skills/repo/SKILL.md",
         if cfg!(windows) { "AppData/Local/Programs/slashRepo/repo-status.exe" } else { ".local/bin/repo-status" },
     ] {

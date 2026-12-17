@@ -9,6 +9,7 @@ use crate::settings::{self, Settings};
 
 const CLAUDE_CMD: &str = include_str!("../commands/repo.md");
 const OPENCODE_CMD: &str = include_str!("../commands/opencode/repo.md");
+const OPENCODE_PLUGIN: &str = include_str!("../commands/opencode/slashrepo.js");
 const GEMINI_CMD: &str = include_str!("../commands/gemini/repo.toml");
 const SKILL: &str = include_str!("../skills/repo/SKILL.md");
 
@@ -38,7 +39,7 @@ impl Agent {
     }
 }
 
-pub const AGENTS: [Agent; 5] = [
+pub const AGENTS: [Agent; 6] = [
     // the /repo command + a UserPromptSubmit hook that opens the window (0 tokens)
     Agent {
         name: "Claude Code",
@@ -47,15 +48,16 @@ pub const AGENTS: [Agent; 5] = [
         old_file: None,
         install: claude,
     },
-    // the command runs repo-status itself (0 tokens). opencode's config is under
-    // $XDG_CONFIG_HOME/opencode when that is set, like our repos file
+    // the command runs repo-status itself, + a plugin that stops the command before the model
+    // sees it (0 tokens). opencode's config is under $XDG_CONFIG_HOME/opencode when that is set,
+    // like our repos file
     Agent {
         name: "opencode",
         found: |h| opencode_dir(h).is_dir() || has("opencode"),
         file: |h| opencode_dir(h).join("commands/repo.md"),
         // up to 0.6.1 (opencode reads both `command/` and `commands/`; the second is the current name)
         old_file: Some(|h| opencode_dir(h).join("command/repo.md")),
-        install: |h, bin| own_file(h, bin, 1, "/repo"),
+        install: opencode,
     },
     // the command runs repo-status itself (asks once before it runs a shell command), + a
     // BeforeAgent hook that opens the window for a bare /repo or "repo check" (0 tokens)
@@ -85,7 +87,36 @@ pub const AGENTS: [Agent; 5] = [
         old_file: None,
         install: |h, bin| own_file(h, bin, 4, "/repo"),
     },
+    // Copilot CLI reads the same skill folder as Codex (~/.agents/skills), so one file serves both.
+    // Its prompt hook cannot stop a prompt (the output is dropped), so this costs a few tokens.
+    Agent {
+        name: "Copilot CLI",
+        found: |h| copilot_dir(h).is_dir() || has("copilot"),
+        file: |h| h.join(".agents/skills/repo/SKILL.md"),
+        old_file: None,
+        install: |h, bin| {
+            own_file(h, bin, 5, "/repo (a skill: a few tokens, Copilot has no hook that can stop a prompt)")
+        },
+    },
 ];
+
+/// opencode's plugin that stops /repo before the model sees it.
+pub fn opencode_plugin(h: &Path) -> PathBuf {
+    opencode_dir(h).join("plugins/slashrepo.js")
+}
+
+/// /repo + the plugin. The plugin only goes in when /repo is ours: it would stop the user's own /repo.
+fn opencode(h: &Path, bin: &Path) -> Step {
+    let done = own_file(h, bin, 1, "/repo")?;
+    if !std::fs::read_to_string((AGENTS[1].file)(h)).is_ok_and(|t| is_ours(&t)) {
+        return Ok(done);
+    }
+    let plugin = opencode_plugin(h);
+    if !put_ours(&plugin, OPENCODE_PLUGIN)? {
+        return Ok(format!("{done} (kept your own {}, so /repo costs a few tokens)", plugin.display()));
+    }
+    Ok(format!("{done} + plugin (0 tokens)"))
+}
 
 /// Where an agent keeps the prompt hook: its JSON file, the event that sees the prompt before the
 /// model does, and the timeout in that agent's unit. All three run `repo-status hook`, whose
@@ -136,7 +167,16 @@ fn with_hook(done: Step, spot: &HookSpot, h: &Path, bin: &Path) -> Step {
 
 /// Codex's home: $CODEX_HOME when that is an absolute path, else ~/.codex.
 fn codex_dir(h: &Path) -> PathBuf {
-    std::env::var_os("CODEX_HOME").map(PathBuf::from).filter(|p| p.is_absolute()).unwrap_or_else(|| h.join(".codex"))
+    env_dir("CODEX_HOME").unwrap_or_else(|| h.join(".codex"))
+}
+
+/// Copilot CLI's home: $COPILOT_HOME when that is an absolute path, else ~/.copilot.
+fn copilot_dir(h: &Path) -> PathBuf {
+    env_dir("COPILOT_HOME").unwrap_or_else(|| h.join(".copilot"))
+}
+
+fn env_dir(var: &str) -> Option<PathBuf> {
+    std::env::var_os(var).map(PathBuf::from).filter(|p| p.is_absolute())
 }
 
 /// opencode's config folder ($XDG_CONFIG_HOME/opencode, default ~/.config/opencode).
@@ -163,7 +203,7 @@ pub fn our_hooks(h: &Path, bin: &Path) -> [String; 2] {
 /// `repo-status open` (starts the window, prints one line).
 fn text(i: usize, bin: &Path) -> String {
     if !cfg!(windows) {
-        return [CLAUDE_CMD, OPENCODE_CMD, GEMINI_CMD, SKILL, SKILL][i].into();
+        return [CLAUDE_CMD, OPENCODE_CMD, GEMINI_CMD, SKILL, SKILL, SKILL][i].into();
     }
     let call = format!("{} open", shell_path(bin));
     let reply = "The line above comes from this command. Reply with exactly that one line and nothing else. Do not run anything.";
@@ -264,7 +304,9 @@ mod tests {
         for (i, f) in files.iter().enumerate() {
             // opencode follows XDG_CONFIG_HOME, which may lie outside the home
             assert!(f.starts_with(h) || f.starts_with(crate::config::config_home(h)), "{}", f.display());
-            assert!(!files[..i].contains(f), "two agents share {}", f.display());
+            // Copilot CLI shares Codex's skill on purpose (same text, so one file serves both)
+            let shared = AGENTS[i].name == "Copilot CLI" && *f == files[3] && text(i, bin) == text(3, bin);
+            assert!(shared || !files[..i].contains(f), "two agents share {}", f.display());
             assert!(is_ours(&text(i, bin)), "{}'s file must call repo-status", AGENTS[i].name);
         }
         assert_eq!(AGENTS[0].name, "Claude Code", "claude() writes AGENTS[0]'s file");
