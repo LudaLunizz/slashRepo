@@ -1,8 +1,9 @@
-//! `repo-status hook`: the Claude Code UserPromptSubmit hook. Opens the window when the prompt says
-//! "repo check", "repos check", "check the repos" or a line starts with /repo. Always exits 0.
+//! `repo-status hook`: the prompt hook of Claude Code and Codex (UserPromptSubmit) and Gemini CLI
+//! (BeforeAgent). Opens the window when the prompt says "repo check", "repos check", "check the
+//! repos" or a line starts with /repo or $repo (Codex's skill call). Always exits 0.
 //!
 //! A prompt that is ONLY the command (/repo, "repo check", "please check the repos") is blocked
-//! after the window is started: Claude Code then drops it, so nothing reaches the model and the
+//! after the window is started: the agent then drops it, so nothing reaches the model and the
 //! report costs 0 tokens (the reason text is shown to you only). A longer prompt that merely
 //! mentions it still opens the window but goes through, so the rest of what you wrote isn't lost.
 //! If the window could not be started the prompt goes through too, so the `/repo` command still runs.
@@ -15,10 +16,10 @@ use std::sync::LazyLock;
 use regex::Regex;
 
 static OPENS: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?im)\brepos? check\b|\bcheck (up on )?(the |my )?repos\b|^[ \t]*/repo(\s|$)").unwrap()
+    Regex::new(r"(?im)\brepos? check\b|\bcheck (up on )?(the |my )?repos\b|^[ \t]*[/$]repo(\s|$)").unwrap()
 });
 static ONLY: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?i)^\s*(/repo|(please )?(repos? check|check (up on )?(the |my )?repos)( now| please)?[.!]?)\s*$")
+    Regex::new(r"(?i)^\s*([/$]repo|(please )?(repos? check|check (up on )?(the |my )?repos)( now| please)?[.!]?)\s*$")
         .unwrap()
 });
 
@@ -94,7 +95,9 @@ mod tests {
     #[test]
     fn prompts() {
         // bare command: window opens AND the prompt is blocked (0 tokens)
-        for p in ["/repo", "  /repo  ", "repo check", "please check the repos", "repos check now", "Repo check!"] {
+        for p in
+            ["/repo", "$repo", "  /repo  ", "repo check", "please check the repos", "repos check now", "Repo check!"]
+        {
             assert_eq!(decide(p), (true, true), "{p}");
         }
         // mentioned inside a longer prompt: window opens, prompt goes through
@@ -116,6 +119,8 @@ mod tests {
             "fix the bug in repository.py",
             "hello",
             "see /repository",
+            "$repository",
+            "cost: $repo2",
             "",
             // the phrases inside other words
             "run the monorepo check",

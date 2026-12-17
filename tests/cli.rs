@@ -372,6 +372,16 @@ fn install_sets_up_each_agent_present_and_only_those() {
         assert!(read(&h.path(".agents/skills/repo/SKILL.md")).contains("& '"), "PowerShell line missing");
     }
     assert_eq!(v["theme"], "x");
+    // Codex and Gemini CLI get the same hook, each under its own prompt event and timeout unit
+    for (file, event, timeout) in
+        [(".codex/hooks.json", "UserPromptSubmit", 5), (".gemini/settings.json", "BeforeAgent", 5000)]
+    {
+        let v: serde_json::Value = serde_json::from_str(&read(&h.path(file))).unwrap();
+        let list = v["hooks"][event].as_array().unwrap();
+        assert_eq!(list.len(), 1, "{file}: {v}");
+        assert_eq!(list[0]["hooks"][0]["timeout"], timeout, "{file}");
+        assert!(list[0]["hooks"][0]["command"].as_str().unwrap().ends_with(" hook"), "{file}");
+    }
     assert!(h.command(&installed).arg("--version").output().unwrap().status.success());
 
     // A machine with none of the agents gets only the window.
@@ -652,6 +662,9 @@ fn uninstall_undoes_install_and_keeps_what_is_not_ours() {
     assert_eq!(v["theme"], "x");
     assert_eq!(v["hooks"]["UserPromptSubmit"][0]["hooks"], serde_json::json!([other]));
     assert_eq!(v["hooks"]["Stop"][0]["hooks"], serde_json::json!([other]));
+    // the Codex and Gemini CLI hooks are gone too, with nothing else in their files
+    assert_eq!(read(&h.path(".gemini/settings.json")).trim(), "{}");
+    assert_eq!(read(&h.path(".codex/hooks.json")).trim(), "{}");
     // the backup is the settings.json from just before the removal
     assert!(read(&h.path(".claude/settings.json.bak-slashrepo")).contains("repo-status"));
 
