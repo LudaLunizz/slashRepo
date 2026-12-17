@@ -144,6 +144,8 @@ static CODEBERG_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^codeberg\.org/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$").unwrap());
 static GITLAB: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^[a-z0-9-]+(\.[a-z0-9-]+)+(/[A-Za-z0-9_.-]+){2,}$").unwrap());
+/// A GitHub user or org name: letters, digits, single hyphens inside, at most 39.
+static GITHUB_USER: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[A-Za-z0-9](-?[A-Za-z0-9]){0,38}$").unwrap());
 static TAB_NAME: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[^\[\]#\n]+$").unwrap());
 
 /// The pages of a Codeberg repo (codeberg.org/owner/repo/PAGE/...): a link to one is the repo.
@@ -215,6 +217,59 @@ fn named(text: &str) -> Option<String> {
 pub fn tab_name(text: &str) -> Option<String> {
     let t = text.trim();
     TAB_NAME.is_match(t).then(|| t.to_string())
+}
+
+/// A bare GitHub user name (an @ in front is fine): the add field then brings in all its repos.
+/// Never a repo: owner/name always holds a slash.
+pub fn github_user(text: &str) -> Option<String> {
+    let t = text.trim();
+    let t = t.strip_prefix('@').unwrap_or(t);
+    GITHUB_USER.is_match(t).then(|| t.to_string())
+}
+
+/// (own repos, forks) of a GitHub user, or why gh could not list them.
+pub type UserRepos = Result<(Vec<String>, Vec<String>), String>;
+
+/// The tab that gets the forks of user (its own repos go in the tab named user).
+pub fn forks_tab(user: &str) -> String {
+    format!("{user} forks")
+}
+
+/// Every repo of a GitHub user or org through `gh` (up to 60 s, so not on a window's main
+/// thread): (built by them, forked), in gh's order (last pushed first).
+pub fn user_repos(user: &str) -> UserRepos {
+    let mut cmd = crate::command("gh");
+    cmd.args(["repo", "list", user, "--limit", "1000", "--json", "nameWithOwner,isFork", "--jq"])
+        .arg(r#".[] | "\(.isFork) \(.nameWithOwner)""#);
+    match crate::output_within(cmd, std::time::Duration::from_secs(60)) {
+        Ok(o) if o.status.success() => Ok(split_forks(&String::from_utf8_lossy(&o.stdout))),
+        Ok(o) => Err(format!("gh could not list the repos of {user}: {}", String::from_utf8_lossy(&o.stderr).trim())),
+        Err(e) => Err(format!("gh could not list the repos of {user}: {e}")),
+    }
+}
+
+/// gh's "true owner/name" lines into (own, forks); a line that is not a repo is skipped.
+fn split_forks(out: &str) -> (Vec<String>, Vec<String>) {
+    let (mut own, mut forks) = (Vec::new(), Vec::new());
+    for line in out.lines() {
+        if let Some((fork, repo)) = line.trim().split_once(' ')
+            && let Some(repo) = repo_name(repo)
+        {
+            (if fork == "true" { &mut forks } else { &mut own }).push(repo);
+        }
+    }
+    (own, forks)
+}
+
+/// Own repos into the tab named user, forks into forks_tab(user); an empty side makes no tab.
+pub fn add_user(lines: &[String], user: &str, own: &[String], forks: &[String]) -> Vec<String> {
+    let mut out = lines.to_vec();
+    for (tab, repos) in [(user.to_string(), own), (forks_tab(user), forks)] {
+        for r in repos {
+            out = add_repo(&out, r, &tab);
+        }
+    }
+    out
 }
 
 pub fn add_tab(lines: &[String], tab: &str) -> Vec<String> {
@@ -573,6 +628,20 @@ mod tests {
         assert_eq!(tab(&parse(&lines), "Friends").repos, v(&["new/z"]));
         let t = parse(&add_repo(&[], "me/a", DEFAULT_TAB));
         assert_eq!(t, vec![Tab { name: DEFAULT_TAB.into(), repos: v(&["me/a"]), sort: Sort::Mine }]);
+    }
+
+    #[test]
+    fn user_name_and_forks_split() {
+        assert_eq!(github_user(" @LudaLunizz "), Some("LudaLunizz".into()));
+        for bad in ["me/a", "-me", "me-", "a--b", "", "github.com/me"] {
+            assert_eq!(github_user(bad), None, "{bad}");
+        }
+        let (own, forks) = split_forks("false me/a\ntrue me/f\nnoise\nfalse me/b\n");
+        assert_eq!((own.clone(), forks.clone()), (v(&["me/a", "me/b"]), v(&["me/f"])));
+        let t = parse(&add_user(&old(), "me", &own, &forks));
+        assert_eq!(tab(&t, "me").repos, own);
+        assert_eq!(tab(&t, "me forks").repos, forks);
+        assert!(!names(&parse(&add_user(&[], "me", &own, &[]))).contains(&"me forks"));
     }
 
     #[test]

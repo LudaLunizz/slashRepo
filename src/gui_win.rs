@@ -99,6 +99,10 @@ struct App {
     entry: HashMap<String, String>,
     /// tab whose add field holds something that is not a repo
     bad_entry: Option<String>,
+    /// a GitHub user name typed in an add field: its `gh` repo list on the way
+    user_fetch: Option<(String, mpsc::Receiver<config::UserRepos>)>,
+    /// the line under the add field about that user (text, is it an error)
+    user_note: Option<(String, bool)>,
     new_tab: String,
     /// Enter was pressed on a name that cannot be a tab: say why under the field
     bad_tab: bool,
@@ -138,6 +142,8 @@ impl App {
             send,
             entry: HashMap::new(),
             bad_entry: None,
+            user_fetch: None,
+            user_note: None,
             new_tab: String::new(),
             bad_tab: false,
             confirm: None,
@@ -158,6 +164,7 @@ impl App {
         while let Ok(done) = self.done.try_recv() {
             self.checks.apply(done, crate::win::local_hhmm());
         }
+        self.user_arrived();
         let todo = self.checks.start(&self.tabs);
         if todo.is_empty() {
             return;
@@ -203,6 +210,27 @@ impl App {
         }
         self.reload_tabs();
         self.current = self.current.min(self.tabs.len().saturating_sub(1));
+    }
+
+    /// A finished `gh` list of a user's repos: own ones in tab user, forks in "user forks", then show it.
+    fn user_arrived(&mut self) {
+        let Some((user, rx)) = &self.user_fetch else { return };
+        let found = match rx.try_recv() {
+            Ok(found) => found,
+            Err(mpsc::TryRecvError::Empty) => return,
+            Err(mpsc::TryRecvError::Disconnected) => Err("gh stopped unexpectedly".into()),
+        };
+        let user = user.clone();
+        self.user_fetch = None;
+        let (own, forks) = match found {
+            Ok(f) => f,
+            Err(e) => return self.user_note = Some((e, true)),
+        };
+        let (u, o, f) = (user.clone(), own.clone(), forks.clone());
+        self.apply(Action::Edit(Box::new(move |l| config::add_user(l, &u, &o, &f))));
+        let shown = if own.is_empty() { config::forks_tab(&user) } else { user.clone() };
+        self.current = self.tabs.iter().position(|t| t.name.eq_ignore_ascii_case(&shown)).unwrap_or(self.current);
+        self.user_note = Some((view::user_added(&user, own.len(), forks.len()), false));
     }
 
     /// Read the repos file again; if it cannot be read the old tabs stay and the error shows.
@@ -306,14 +334,29 @@ impl App {
             );
             let enter = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
             if ui.button("Add repo").clicked() || enter {
-                match config::repo_name(text) {
-                    Some(repo) => {
+                self.user_note = None;
+                match (config::repo_name(text), config::github_user(text)) {
+                    (Some(repo), _) => {
                         let name = tab.name.clone();
                         act.push(Action::Edit(Box::new(move |l| config::add_repo(l, &repo, &name))));
                         text.clear();
                         self.bad_entry = None;
                     }
-                    None => self.bad_entry = Some(tab.name.clone()),
+                    // one list at a time: a second name waits in the field
+                    (None, Some(user)) if self.user_fetch.is_none() => {
+                        let (send, rx) = mpsc::channel();
+                        let (u, ctx) = (user.clone(), ui.ctx().clone());
+                        std::thread::spawn(move || {
+                            let _ = send.send(config::user_repos(&u));
+                            ctx.request_repaint();
+                        });
+                        self.user_note = Some((view::fetching(&user), false));
+                        self.user_fetch = Some((user, rx));
+                        text.clear();
+                        self.bad_entry = None;
+                    }
+                    (None, Some(_)) => {}
+                    (None, None) => self.bad_entry = Some(tab.name.clone()),
                 }
             }
             let mut sel = tab.sort;
@@ -339,6 +382,11 @@ impl App {
         });
         if self.bad_entry.as_deref() == Some(&tab.name) {
             ui.colored_label(colour(Light::Red), view::BAD_REPO);
+        }
+        match &self.user_note {
+            Some((note, true)) => _ = ui.colored_label(colour(Light::Red), note),
+            Some((note, false)) => _ = ui.label(muted(note)),
+            None => {}
         }
     }
 

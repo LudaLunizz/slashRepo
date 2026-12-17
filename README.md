@@ -128,6 +128,9 @@ or let a tab sort itself by stars or forks. Mix GitHub, GitLab and Codeberg in t
 ([private repos and other hosts](#private-repos-and-other-hosts) need a token). A repo with many PRs or
 issues shows the first three; the rest folds behind "Show more".
 
+Type a GitHub user name (no slash) in the add field to bring in all their repos at once: the repos they
+built land in a tab named after them, their forks in a second tab "NAME forks".
+
 The window edits a plain text file, and so can you:
 
 ```ini

@@ -126,6 +126,47 @@ fn later(ui: &Weak<Ui>, change: impl FnOnce(&[String]) -> Vec<String> + 'static)
     });
 }
 
+/// The line under the add field: red for a mistake, grey for news.
+fn say(ui: &Ui, msg: &str, error: bool) {
+    ui.entry_msg.set_text(msg);
+    ui.entry_msg.set_css_classes(if error { &["sr-error"] } else { &["sr-muted"] });
+    ui.entry_msg.set_visible(true);
+}
+
+/// A GitHub user name in the add field: `gh` lists their repos off the main thread, then their own
+/// repos land in a tab named after them and their forks in a second one, which then shows.
+fn add_user(ui: &Rc<Ui>, user: String) {
+    ui.entry.set_sensitive(false);
+    say(ui, &view::fetching(&user), false);
+    let weak = Rc::downgrade(ui);
+    glib::MainContext::default().spawn_local(async move {
+        let u = user.clone();
+        let found = gio::spawn_blocking(move || config::user_repos(&u))
+            .await
+            .unwrap_or_else(|_| Err("gh stopped unexpectedly".into()));
+        let Some(ui) = weak.upgrade() else { return };
+        ui.entry.set_sensitive(true);
+        let (own, forks) = match found {
+            Ok(f) => f,
+            Err(e) => return say(&ui, &e, true),
+        };
+        let (u, o, f) = (user.clone(), own.clone(), forks.clone());
+        if let Err(e) = config::edit(move |l| config::add_user(l, &u, &o, &f)) {
+            return show_error(&ui, &view::edit_failed(&e));
+        }
+        ui.entry.set_text("");
+        ui.error.set_visible(false);
+        // lint-allow(blocking-transitive): reads one small local list on the GTK main loop, deliberately
+        render(&ui);
+        let shown = if own.is_empty() { config::forks_tab(&user) } else { user.clone() };
+        let at = ui.tabs.borrow().iter().position(|t| t.name.eq_ignore_ascii_case(&shown));
+        if let Some(i) = at {
+            ui.show_tab(i);
+        }
+        say(&ui, &view::user_added(&user, own.len(), forks.len()), false);
+    });
+}
+
 /// A flat button that opens url: a link inside a selectable label starts a selection on click.
 fn link(ui: &Rc<Ui>, child: &impl IsA<gtk::Widget>, url: &str, tip: &str, class: &str) -> gtk::Button {
     let b = gtk::Button::builder().has_frame(false).tooltip_text(tip).css_classes([class]).child(child).build();
@@ -701,10 +742,10 @@ fn activate(app: &gtk::Application, shown: &RefCell<Weak<Ui>>, exe: &Option<Exe>
                     ui.entry_msg.set_visible(false);
                     later(&w, move |l| config::add_repo(l, &repo, &tab.name));
                 }
-                None => {
-                    ui.entry_msg.set_text(view::BAD_REPO);
-                    ui.entry_msg.set_visible(true);
-                }
+                None => match config::github_user(&ui.entry.text()) {
+                    Some(user) => add_user(&ui, user),
+                    None => say(&ui, view::BAD_REPO, true),
+                },
             }
         }
     };
