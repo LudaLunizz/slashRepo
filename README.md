@@ -38,8 +38,8 @@ alerts and a short to-do for every repo, checked again each time you open it.
 A hook opens the window the moment you press Enter and stops the prompt before it reaches the model:
 no turn, no reply, no tokens.
 
-That is Claude Code, Codex and Gemini CLI. opencode and Antigravity have no way to stop a prompt, so their
-`/repo` still costs one short model turn. The repo info itself costs nothing in any of them.
+That is Claude Code, Codex and Gemini CLI; in opencode a plugin stops `/repo` the same way. Antigravity and
+Copilot CLI have no way to stop a prompt, so their `/repo` still costs one short model turn. The repo info itself costs nothing in any of them.
 
 | Without slashRepo | With slashRepo |
 |---|---|
@@ -106,14 +106,15 @@ Then it hooks into every agent it finds.
 | Agent | Command | Tokens for the report |
 |---|---|---|
 | **Claude Code** | `/repo` or "repo check" | **0**: the prompt never reaches the model |
-| **opencode** | `/repo` | **0** (a few for the one-line reply) |
+| **opencode** | `/repo` | **0**: a plugin stops the command before the model sees it (opencode shows it as an error) |
 | **Gemini CLI** | "repo check" or `/repo` | **0**: "repo check" never reaches the model (`/repo`: see [Limits](#limits)) |
 | **Codex** | `$repo` or "repo check" | **0**: the prompt never reaches the model (after you trust the hook once in `/hooks`) |
 | **Antigravity** | `/repo` | **0** (a few for one command) |
+| **Copilot CLI** | `/repo` | **0** (a few for one command) |
 
-One install, all agents. The report itself never reaches the model in any of them. Claude Code, Codex and
-Gemini CLI drop the prompt before the model sees it, so there nothing at all is spent; opencode and
-Antigravity still take one short turn to run the command. Runs in a sandbox too: see [Agents in a sandbox](#agents-in-a-sandbox).
+One install, all agents. The report itself never reaches the model in any of them. Claude Code, Codex,
+Gemini CLI and opencode drop the prompt before the model sees it, so there nothing at all is spent;
+Antigravity and Copilot CLI still take one short turn to run the command. Runs in a sandbox too: see [Agents in a sandbox](#agents-in-a-sandbox).
 Which agents have actually been run is under [Limits](#limits).
 
 ## Tabs
@@ -192,7 +193,7 @@ them a trigger file instead:
 That adds a systemd user unit (`slashrepo-trigger.path`) which opens the window whenever the file is
 written. Give the sandbox write access to that one file and set `SLASHREPO_TRIGGER=` to its path inside
 it. The opencode and Gemini CLI commands then write the file when they cannot reach `repo-status`. The
-Codex and Antigravity skill has no such fallback: ask it to run the command outside the sandbox. All the
+Codex, Copilot CLI and Antigravity skill has no such fallback: ask it to run the command outside the sandbox. All the
 sandbox gains is the ability to write one file, which opens a read-only window. Windows has no trigger
 file (`--trigger` is Linux only).
 
@@ -203,15 +204,22 @@ file (`--trigger` is Linux only).
   model with the window opened beside it. If the window cannot be started, nothing is blocked.
 - **Lists are capped:** up to 30 open PRs (MRs) and 30 issues per repo; the window says how many more
   there are ("N more on the forge"), `--text` ends the list with an "and N more" line.
-- **Tested with:** Claude Code and opencode have been run with `/repo`. Gemini CLI, Codex and Antigravity
-  have not: their files were checked against each agent's own docs on 26 Nov 2026, the Codex and Gemini
-  CLI hooks on 17 Dec 2026
+- **Tested with:** Claude Code and opencode (1.19.4, with the plugin) have been run with `/repo`. Gemini CLI,
+  Codex, Copilot CLI and Antigravity have not: their files were checked against each agent's own docs on
+  26 Nov 2026, the Codex and Gemini CLI hooks and Copilot CLI on 17 Dec 2026
   ([Gemini CLI](https://github.com/google-gemini/gemini-cli/blob/main/docs/cli/custom-commands.md),
   [Gemini CLI hooks](https://geminicli.com/docs/hooks/),
   [Codex](https://learn.chatgpt.com/docs/build-skills),
   [Codex hooks](https://learn.chatgpt.com/docs/hooks),
+  [Copilot CLI skills](https://docs.github.com/en/copilot/how-tos/copilot-cli/customize-copilot/add-skills),
+  [Copilot hooks](https://docs.github.com/en/copilot/reference/hooks-reference),
   [Antigravity](https://antigravity.google/docs/skills.md)). None of these docs gives the Windows paths.
   If one of them does not work for you, please open an issue.
+- **opencode shows an error:** a plugin can only stop a command by failing it, so after `/repo` opencode
+  shows "Unexpected server error" (and a toast that the window opened). Nothing is wrong; the model was
+  never called. Remove `plugins/slashrepo.js` from opencode's config folder to get the old one-line reply.
+- **Copilot CLI cannot stop a prompt:** its prompt hook's output is dropped, so `/repo` there is a skill
+  the model runs (a few tokens). It shares Codex's skill file in `~/.agents/skills`.
 - **Gemini CLI `/repo`:** whether its hook sees `/repo` itself or the command's expanded text is not in
   its docs. In the first case `/repo` costs 0 tokens like "repo check"; in the second the command runs
   as before. "repo check" always goes to the hook.
@@ -237,10 +245,11 @@ under `~/.local/share`), and for each agent it finds:
 | Agent | File |
 |---|---|
 | Claude Code | `~/.claude/commands/repo.md`, a hook in `~/.claude/settings.json` (copy of the old file: `settings.json.bak-slashrepo`) |
-| opencode | `~/.config/opencode/commands/repo.md`, or under `$XDG_CONFIG_HOME/opencode` when that is set (an older `command/repo.md` of ours is taken away) |
+| opencode | `~/.config/opencode/commands/repo.md` and `plugins/slashrepo.js`, or under `$XDG_CONFIG_HOME/opencode` when that is set (an older `command/repo.md` of ours is taken away) |
 | Gemini CLI | `~/.gemini/commands/repo.toml`, a `BeforeAgent` hook in `~/.gemini/settings.json` (copy: `settings.json.bak-slashrepo`) |
 | Codex | `~/.agents/skills/repo/SKILL.md`, a `UserPromptSubmit` hook in `~/.codex/hooks.json` or `$CODEX_HOME/hooks.json` (copy: `hooks.json.bak-slashrepo`) |
 | Antigravity | `~/.gemini/config/skills/repo/SKILL.md` |
+| Copilot CLI | `~/.agents/skills/repo/SKILL.md` (the same file as Codex; found by `~/.copilot`, `$COPILOT_HOME` or `copilot` on the PATH) |
 
 With `--trigger`: two units in `~/.config/systemd/user/` and the trigger file. On Windows: the exe in
 `%LOCALAPPDATA%\Programs\slashRepo`, a Start Menu entry, and the same agent files under your user folder.
