@@ -124,9 +124,9 @@ Which agents have actually been run is under [Limits](#limits).
 </p>
 
 Group repos into tabs; each tab shows its worst dot and its repo count. Move repos with the ▲▼ buttons,
-or let a tab sort itself by stars or forks. Mix GitHub, GitLab and Codeberg in the same view
-([private repos and other hosts](#private-repos-and-other-hosts) need a token). A repo with many PRs or
-issues shows the first three; the rest folds behind "Show more".
+or let a tab sort itself by stars (live repos above private ones) or forks. Mix GitHub, GitLab and
+Codeberg in the same view ([private repos and other hosts](#private-repos-and-other-hosts) need a token).
+A repo with many PRs or issues shows the first three; the rest folds behind "Show more".
 
 Type a GitHub user name (no slash) in the add field to bring in all their repos at once: the repos they
 built land in a tab named after them, their forks in a second tab "NAME forks".

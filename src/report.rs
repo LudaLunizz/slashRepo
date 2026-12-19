@@ -271,15 +271,16 @@ pub fn check_all(repos: &[String]) -> HashMap<String, Card> {
 }
 
 /// repos in the tab's order; stars/forks sort high to low, unknown (not checked yet) last.
+/// Stars puts live repos above private ones, each group high to low.
 pub fn ordered(repos: &[String], sort: Sort, cards: &HashMap<String, Card>) -> Vec<String> {
     let mut out = repos.to_vec();
-    let key = |r: &String| -> i64 {
+    let key = |r: &String| -> (u8, i64) {
         let c = cards.get(r);
-        let n = match sort {
-            Sort::Stars => c.and_then(Card::stars),
-            _ => c.and_then(Card::forks),
+        let (group, n) = match sort {
+            Sort::Stars => (c.and_then(Card::ok).map_or(0, |d| if d.private { 1 } else { 2 }), c.and_then(Card::stars)),
+            _ => (0, c.and_then(Card::forks)),
         };
-        n.map_or(-1, |n| n as i64)
+        (group, n.map_or(-1, |n| n as i64))
     };
     if sort != Sort::Mine {
         out.sort_by_key(|r| std::cmp::Reverse(key(r)));
@@ -491,6 +492,17 @@ mod tests {
         let two = ["a/2", "a/1"].map(String::from);
         assert_eq!(ordered(&two, Sort::Mine, &cards), ["a/2", "a/1"]);
         assert_eq!(cards["a/1"].light(), Light::Green);
+    }
+
+    #[test]
+    fn stars_put_live_above_private() {
+        let mut cards: HashMap<_, _> =
+            [card("a/live", 1, 0), card("a/priv", 50, 0), card("a/top", 9, 0)].into_iter().collect();
+        let Ok(d) = &mut cards.get_mut("a/priv").unwrap().result else { panic!("card is ok") };
+        d.private = true;
+        let all = ["a/priv", "a/live", "a/x", "a/top"].map(String::from);
+        assert_eq!(ordered(&all, Sort::Stars, &cards), ["a/top", "a/live", "a/priv", "a/x"]);
+        assert_eq!(ordered(&all, Sort::Forks, &cards), ["a/priv", "a/live", "a/top", "a/x"]);
     }
 
     #[test]
