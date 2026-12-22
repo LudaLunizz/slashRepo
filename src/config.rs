@@ -272,6 +272,26 @@ pub fn add_user(lines: &[String], user: &str, own: &[String], forks: &[String]) 
     out
 }
 
+/// The GitHub user a tab belongs to, and whether it is their forks tab: a tab named user (or
+/// forks_tab(user)) that holds a user/... repo. A tab called "Work" is nobody's.
+pub fn tab_user(tab: &Tab) -> Option<(String, bool)> {
+    let (name, forks) = tab.name.strip_suffix(" forks").map_or((tab.name.as_str(), false), |u| (u, true));
+    let user = github_user(name)?;
+    let owns = tab.repos.iter().any(|r| r.split_once('/').is_some_and(|(o, _)| o.eq_ignore_ascii_case(&user)));
+    owns.then_some((user, forks))
+}
+
+/// Add to tab the found repos that no tab holds yet (one moved to another tab stays there), and
+/// how many that were. A tab removed while gh was listing stays removed.
+pub fn add_new(lines: &[String], tab: &str, found: &[String]) -> (Vec<String>, usize) {
+    let tabs = parse(lines);
+    if !tabs.iter().any(|t| t.name.eq_ignore_ascii_case(tab)) {
+        return (lines.to_vec(), 0);
+    }
+    let new: Vec<&String> = found.iter().filter(|r| !tabs.iter().any(|t| contains(&t.repos, r))).collect();
+    (new.iter().fold(lines.to_vec(), |out, r| add_repo(&out, r, tab)), new.len())
+}
+
 pub fn add_tab(lines: &[String], tab: &str) -> Vec<String> {
     let mut out = lines.to_vec();
     if parse(lines).iter().any(|t| t.name.eq_ignore_ascii_case(tab)) {
@@ -644,6 +664,27 @@ mod tests {
         assert_eq!(tab(&t, "me").repos, own);
         assert_eq!(tab(&t, "me forks").repos, forks);
         assert!(!names(&parse(&add_user(&[], "me", &own, &[]))).contains(&"me forks"));
+    }
+
+    #[test]
+    fn a_user_tab_takes_only_the_repos_no_tab_has() {
+        let lines = add_user(&old(), "Me", &v(&["me/a", "me/b"]), &v(&["me/f"]));
+        let t = parse(&lines);
+        assert_eq!(tab_user(tab(&t, "Me")), Some(("Me".into(), false)));
+        assert_eq!(tab_user(tab(&t, "Me forks")), Some(("Me".into(), true)));
+        // a tab named like a user but holding someone else's repos, or none, fetches nothing
+        assert_eq!(tab_user(&Tab { name: "Work".into(), repos: v(&["me/a"]), sort: Sort::Mine }), None);
+        assert_eq!(tab_user(&Tab { name: "me".into(), repos: vec![], sort: Sort::Mine }), None);
+        assert_eq!(tab_user(&Tab { name: "My repos".into(), repos: v(&["my/x"]), sort: Sort::Mine }), None);
+
+        // me/a is in Me, me/c sits in ArtCraft by hand: only me/new comes in, under the tab's own spelling
+        let lines = add_repo(&lines, "me/c", "ArtCraft");
+        let (out, n) = add_new(&lines, "me", &v(&["ME/A", "me/new", "me/c"]));
+        assert_eq!(n, 1);
+        assert_eq!(tab(&parse(&out), "Me").repos, v(&["me/a", "me/b", "me/new"]));
+        assert_eq!(add_new(&out, "Me", &v(&["me/new"])), (out.clone(), 0));
+        // the tab went while gh was listing: it is not made again
+        assert_eq!(add_new(&remove_tab(&out, "Me"), "Me", &v(&["me/z"])).1, 0);
     }
 
     #[test]

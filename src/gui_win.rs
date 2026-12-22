@@ -79,6 +79,19 @@ fn quiet_button(ui: &mut egui::Ui, text: RichText, enabled: bool) -> egui::Respo
 }
 
 type Change = Box<dyn FnOnce(&[String]) -> Vec<String>>;
+/// A clicked user tab waiting for its new repos: its name, and whether it holds forks.
+type Refill = (String, bool);
+
+/// `gh` lists user's repos on a thread (up to 60 s); the window repaints when they are in.
+fn list_user(user: &str, ctx: &egui::Context) -> mpsc::Receiver<config::UserRepos> {
+    let (send, rx) = mpsc::channel();
+    let (u, ctx) = (user.to_string(), ctx.clone());
+    std::thread::spawn(move || {
+        let _ = send.send(config::user_repos(&u));
+        ctx.request_repaint();
+    });
+    rx
+}
 
 /// What a click asks for; applied after the frame is drawn (the drawing borrows the state).
 enum Action {
@@ -99,8 +112,9 @@ struct App {
     entry: HashMap<String, String>,
     /// tab whose add field holds something that is not a repo
     bad_entry: Option<String>,
-    /// a GitHub user name typed in an add field: its `gh` repo list on the way
-    user_fetch: Option<(String, mpsc::Receiver<config::UserRepos>)>,
+    /// a GitHub user name typed in an add field, or a click on their tab (then the tab and whether
+    /// it holds their forks): its `gh` repo list on the way
+    user_fetch: Option<(String, Option<Refill>, mpsc::Receiver<config::UserRepos>)>,
     /// the line under the add field about that user (text, is it an error)
     user_note: Option<(String, bool)>,
     new_tab: String,
@@ -213,19 +227,33 @@ impl App {
     }
 
     /// A finished `gh` list of a user's repos: own ones in tab user, forks in "user forks", then show it.
+    /// After a click on their tab only that tab gets the repos no tab holds yet.
     fn user_arrived(&mut self) {
-        let Some((user, rx)) = &self.user_fetch else { return };
+        let Some((user, refill, rx)) = &self.user_fetch else { return };
         let found = match rx.try_recv() {
             Ok(found) => found,
             Err(mpsc::TryRecvError::Empty) => return,
             Err(mpsc::TryRecvError::Disconnected) => Err("gh stopped unexpectedly".into()),
         };
-        let user = user.clone();
+        let (user, refill) = (user.clone(), refill.clone());
         self.user_fetch = None;
         let (own, forks) = match found {
             Ok(f) => f,
             Err(e) => return self.user_note = Some((e, true)),
         };
+        if let Some((tab, of_forks)) = refill {
+            let mut added = 0;
+            if let Err(e) = config::edit(|l| {
+                let (out, n) = config::add_new(l, &tab, if of_forks { &forks } else { &own });
+                added = n;
+                out
+            }) {
+                return self.error = Some(view::edit_failed(&e));
+            }
+            self.reload_tabs();
+            self.current = self.current.min(self.tabs.len().saturating_sub(1));
+            return self.user_note = Some((view::tab_fetched(&tab, added), false));
+        }
         let (u, o, f) = (user.clone(), own.clone(), forks.clone());
         self.apply(Action::Edit(Box::new(move |l| config::add_user(l, &u, &o, &f))));
         let shown = if own.is_empty() { config::forks_tab(&user) } else { user.clone() };
@@ -286,6 +314,13 @@ impl App {
                 );
                 if ui.add(egui::Button::selectable(open, job)).clicked() {
                     self.current = i;
+                    // one list at a time, as in the add field
+                    let user = config::tab_user(&self.tabs[i]).filter(|_| self.user_fetch.is_none());
+                    if let Some((user, forks)) = user {
+                        self.user_note = Some((view::fetching(&user), false));
+                        let rx = list_user(&user, ui.ctx());
+                        self.user_fetch = Some((user, Some((self.tabs[i].name.clone(), forks)), rx));
+                    }
                 }
             }
             ui.menu_button(muted("+ New tab"), |ui| {
@@ -344,14 +379,9 @@ impl App {
                     }
                     // one list at a time: a second name waits in the field
                     (None, Some(user)) if self.user_fetch.is_none() => {
-                        let (send, rx) = mpsc::channel();
-                        let (u, ctx) = (user.clone(), ui.ctx().clone());
-                        std::thread::spawn(move || {
-                            let _ = send.send(config::user_repos(&u));
-                            ctx.request_repaint();
-                        });
                         self.user_note = Some((view::fetching(&user), false));
-                        self.user_fetch = Some((user, rx));
+                        let rx = list_user(&user, ui.ctx());
+                        self.user_fetch = Some((user, None, rx));
                         text.clear();
                         self.bad_entry = None;
                     }
