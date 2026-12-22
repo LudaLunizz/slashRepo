@@ -10,9 +10,10 @@ D=$((40 + $$ % 50))
 H=$(mktemp -d)
 mkdir -p "$H/rt"
 chmod 700 "$H/rt"
+# --address: without it gtk4-broadwayd listens on every interface (no password), despite its man page
 dbus-run-session -- sh -c '
   export HOME="$1" XDG_RUNTIME_DIR="$1/rt" GDK_BACKEND=broadway BROADWAY_DISPLAY=":$2"
-  gtk4-broadwayd ":$2" >/dev/null 2>&1 & B=$!
+  gtk4-broadwayd --address 127.0.0.1 ":$2" >/dev/null 2>&1 & B=$!
   sleep 1
   SLASHREPO_SNAPSHOT="$4" SLASHREPO_SNAPSHOT_SCALE=2 SLASHREPO_SNAPSHOT_TAB="$5" SLASHREPO_SNAPSHOT_SIZE="$6" \
     timeout 120 "$3" --demo
