@@ -265,7 +265,10 @@ mod tests {
 
     #[test]
     fn changes_only_under_dot_github_ask_for_no_release() {
-        let c = |files: &[&str]| GhCompare { ahead_by: 2, files: files.iter().map(|f| GhFile { filename: f.to_string() }).collect() };
+        let c = |files: &[&str]| GhCompare {
+            ahead_by: 2,
+            files: files.iter().map(|f| GhFile { filename: f.to_string() }).collect(),
+        };
         assert_eq!(c(&[".github/workflows/ci.yml", ".github/dependabot.yml"]).to_release(), 0);
         assert_eq!(c(&[".github/workflows/ci.yml", "src/main.rs"]).to_release(), 2);
         // no file list (too big, or an answer without it): keep the count
