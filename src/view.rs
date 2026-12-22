@@ -33,6 +33,14 @@ pub fn user_added(user: &str, own: usize, forks: usize) -> String {
         ),
     }
 }
+/// Under the add field after a click on a user's tab asked GitHub for new repos.
+pub fn tab_fetched(tab: &str, new: usize) -> String {
+    match new {
+        0 => format!("“{tab}” is up to date: no new repos."),
+        n => format!("{} added to “{tab}”.", count(n, "new repo")),
+    }
+}
+
 /// Under "+ New tab" when the name cannot be a tab (see config::tab_name).
 pub const BAD_TAB: &str = "A tab name cannot be empty or hold [ ] or #";
 pub const NO_REPOS: &str = "No repos in this tab yet. Add one above.";

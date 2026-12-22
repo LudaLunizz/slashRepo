@@ -129,7 +129,8 @@ Codeberg in the same view ([private repos and other hosts](#private-repos-and-ot
 A repo with many PRs or issues shows the first three; the rest folds behind "Show more".
 
 Type a GitHub user name (no slash) in the add field to bring in all their repos at once: the repos they
-built land in a tab named after them, their forks in a second tab "NAME forks".
+built land in a tab named after them, their forks in a second tab "NAME forks". Click either tab later
+to fetch the repos it does not have yet (a repo you moved to another tab stays there).
 
 "Remove tab" takes the open tab and its repos off your list, "My repos" too (`repo-status --remove-tab TAB`
 in a terminal). Nothing changes on the forge.

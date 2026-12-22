@@ -363,9 +363,46 @@ fn tab_button(ui: &Rc<Ui>, i: usize, v: &TabView, current: bool) -> gtk::Button 
     b.connect_clicked(move |_| {
         if let Some(ui) = weak.upgrade() {
             ui.show_tab(i);
+            fetch_new(&ui, i);
         }
     });
     b
+}
+
+/// A click on a user's tab (config::tab_user) asks gh for their repos again, off the main thread,
+/// and adds the ones no tab holds yet.
+fn fetch_new(ui: &Rc<Ui>, i: usize) {
+    let Some(tab) = ui.tabs.borrow().get(i).cloned() else { return };
+    // the add field is off while gh lists a user: one listing at a time
+    let Some((user, forks)) = config::tab_user(&tab).filter(|_| ui.entry.is_sensitive()) else { return };
+    ui.entry.set_sensitive(false);
+    say(ui, &view::fetching(&user), false);
+    let weak = Rc::downgrade(ui);
+    glib::MainContext::default().spawn_local(async move {
+        let found = gio::spawn_blocking(move || config::user_repos(&user))
+            .await
+            .unwrap_or_else(|_| Err("gh stopped unexpectedly".into()));
+        let Some(ui) = weak.upgrade() else { return };
+        ui.entry.set_sensitive(true);
+        let found = match found.map(|(own, fork_list)| if forks { fork_list } else { own }) {
+            Ok(f) => f,
+            Err(e) => return say(&ui, &e, true),
+        };
+        let mut added = 0;
+        if let Err(e) = config::edit(|l| {
+            let (out, n) = config::add_new(l, &tab.name, &found);
+            added = n;
+            out
+        }) {
+            return show_error(&ui, &view::edit_failed(&e));
+        }
+        if added > 0 {
+            ui.error.set_visible(false);
+            // lint-allow(blocking-transitive): reads one small local list on the GTK main loop, deliberately
+            render(&ui);
+        }
+        say(&ui, &view::tab_fetched(&tab.name, added), false);
+    });
 }
 
 fn render(ui: &Rc<Ui>) {
