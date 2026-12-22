@@ -115,6 +115,23 @@ struct GhPrCommit {
 #[derive(Deserialize)]
 struct GhCompare {
     ahead_by: u64,
+    #[serde(default)]
+    files: Vec<GhFile>,
+}
+
+#[derive(Deserialize)]
+struct GhFile {
+    filename: String,
+}
+
+impl GhCompare {
+    /// Commits that would change a release: none when every changed file is GitHub's own setup
+    /// (CI, Dependabot), so a merged Actions bump does not ask for a release.
+    /// shortcut: GitHub lists at most 300 files; past that the count stays, which is right anyway.
+    fn to_release(&self) -> u64 {
+        let github_only = !self.files.is_empty() && self.files.iter().all(|f| f.filename.starts_with(".github/"));
+        if github_only { 0 } else { self.ahead_by }
+    }
 }
 
 /// GitHub's rollup states (null = no checks report on the commit).
@@ -151,7 +168,7 @@ pub(super) fn fetch(net: &dyn Net, full: &str) -> Res<Fetched> {
     let unreleased = rel.as_ref().and_then(|rel| {
         // git allows # % ? in tag and branch names: encoded, they stay part of the path
         let path = format!("repos/{full}/compare/{}...{}", quote(&rel.tag_name, "/"), quote(&branch, "/"));
-        parse::<GhCompare>("compare", net.gh(&["api", &path]).ok()?).ok().map(|c| c.ahead_by)
+        parse::<GhCompare>("compare", net.gh(&["api", &path]).ok()?).ok().map(|c| c.to_release())
     });
     Ok(Fetched {
         url: r.url,
@@ -211,7 +228,8 @@ mod tests {
         if args.contains("/compare/") {
             // only the encoded tag of the release that is out (not the draft) is answered
             let n = if args.ends_with("/compare/v1%23x...main") { 3 } else { 99 };
-            return reply(json!({"ahead_by": n, "status": "ahead"}));
+            let files = json!([{"filename": ".github/workflows/ci.yml"}, {"filename": "src/main.rs"}]);
+            return reply(json!({"ahead_by": n, "status": "ahead", "files": files}));
         }
         reply(json!({"data": {"repository": {
             "url": "https://github.com/o/r", "pushedAt": "2026-01-01T00:00:00Z", "stargazerCount": 5,
@@ -243,6 +261,15 @@ mod tests {
         // an unknown state neither passes as green nor fails as red
         assert!(!card.todo.iter().any(|t| t.starts_with("PR #7")), "{:?}", card.todo);
         assert!(card.todo.contains(&"PR #8 is green: review / merge".to_string()));
+    }
+
+    #[test]
+    fn changes_only_under_dot_github_ask_for_no_release() {
+        let c = |files: &[&str]| GhCompare { ahead_by: 2, files: files.iter().map(|f| GhFile { filename: f.to_string() }).collect() };
+        assert_eq!(c(&[".github/workflows/ci.yml", ".github/dependabot.yml"]).to_release(), 0);
+        assert_eq!(c(&[".github/workflows/ci.yml", "src/main.rs"]).to_release(), 2);
+        // no file list (too big, or an answer without it): keep the count
+        assert_eq!(c(&[]).to_release(), 2);
     }
 
     fn github_wrong_shape(_: &str) -> Reply {
