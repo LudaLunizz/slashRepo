@@ -60,7 +60,7 @@ The pills at the top of the window count the dots over all your tabs: how many r
 | Dot | Means |
 |---|---|
 | 🟢 green | Nothing asks for you |
-| 🟠 orange | Something to do: a PR to review, commits waiting for a release, issues to triage |
+| 🟠 orange | Something to do: a PR to review, commits waiting for a release (changes only under `.github/` do not count), issues to triage |
 | 🔴 red | Fix first: CI is failing on the default branch, there is a security alert, or the check itself failed |
 
 Every name, pull request and issue opens in your browser with a click. A GitHub repo name opens at the
