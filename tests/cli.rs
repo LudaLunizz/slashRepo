@@ -155,6 +155,24 @@ fn an_edit_that_changes_nothing_makes_no_repos_file() {
 }
 
 #[test]
+fn my_repos_can_be_removed_like_any_tab() {
+    // no repos file and no gh: the window shows an empty "My repos"; removing it must stick
+    let h = TempHome::new("remove-my-repos");
+    let tabs = |h: &TempHome| String::from_utf8_lossy(&h.run(&["--tabs"], None, &[]).stdout).into_owned();
+    assert_eq!(tabs(&h), "[My repos]\n");
+    let out = h.run(&["--remove-tab", "My repos"], None, &[]);
+    assert!(out.status.success(), "{out:?}");
+    assert!(h.path(CONFIG).exists());
+    assert_eq!(read(&h.path(CONFIG)), "");
+    assert_eq!(tabs(&h), "");
+    // the lines before the first [tab] go, their sort line and blank lines too; the other tabs stay
+    std::fs::write(h.path(CONFIG), "sort = stars\nme/a\nme/b\n\n\n[me]\nsort = stars\nme/c\n\n[me forks]\nf/x\n")
+        .unwrap();
+    assert!(h.run(&["--remove-tab", "my repos"], None, &[]).status.success());
+    assert_eq!(read(&h.path(CONFIG)), "[me]\nsort = stars\nme/c\n\n[me forks]\nf/x\n");
+}
+
+#[test]
 fn text_mode_with_a_tab_that_is_not_there_is_wrong_usage() {
     let h = TempHome::new("text-tab");
     let cfg = h.path(CONFIG);

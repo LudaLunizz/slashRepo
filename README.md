@@ -131,6 +131,9 @@ A repo with many PRs or issues shows the first three; the rest folds behind "Sho
 Type a GitHub user name (no slash) in the add field to bring in all their repos at once: the repos they
 built land in a tab named after them, their forks in a second tab "NAME forks".
 
+"Remove tab" takes the open tab and its repos off your list, "My repos" too (`repo-status --remove-tab TAB`
+in a terminal). Nothing changes on the forge.
+
 The window edits a plain text file, and so can you:
 
 ```ini

@@ -480,8 +480,9 @@ pub fn lock_path() -> PathBuf {
     p.with_file_name(".repos.lock")
 }
 
-/// Apply change to the config file; a missing file starts from own_repos(). A file that exists
-/// but cannot be read stops the edit and is left as it is.
+/// Apply change to the config file; a missing file starts from the "My repos" tab that
+/// load_tabs() shows for it (own_repos()). A file that exists but cannot be read stops the edit
+/// and is left as it is.
 pub fn edit(change: impl FnOnce(&[String]) -> Vec<String>) -> std::io::Result<()> {
     if crate::demo::on() {
         // the demo's list lives in memory: your repos file is never touched
@@ -499,7 +500,8 @@ pub fn edit(change: impl FnOnce(&[String]) -> Vec<String>) -> std::io::Result<()
     lock.lock()?; // released when `lock` is dropped (also if change() panics)
     let lines = match read_lines() {
         Ok(Some(lines)) => lines,
-        Ok(None) => own_repos().into_iter().map(|r| format!("{r}\n")).collect(),
+        // the [My repos] line keeps that tab there when gh lists nothing, so removing it is a change
+        Ok(None) => std::iter::once(format!("[{DEFAULT_TAB}]")).chain(own_repos()).map(|r| format!("{r}\n")).collect(),
         Err(e) => return Err(Error::new(e.kind(), format!("could not read it, left untouched ({e})"))),
     };
     let new = change(&lines);
