@@ -301,3 +301,5 @@ With `--trigger`: two units in `~/.config/systemd/user/` and the trigger file. O
 ## License
 
 Copyright © 2026 LudaLunizz. MIT licensed, see [LICENSE](LICENSE).
+
+Contact: hello@ludalunizz.com.
