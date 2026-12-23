@@ -6,6 +6,10 @@
 The model reads none of it, so the report costs no tokens.**
 
 <p align="center">
+  <img src="docs/demo.gif" width="860" alt="The Repo Status window with made-up repos: colour-coded cards with release, CI, pull requests, issues and a short to-do, in two tabs">
+</p>
+
+<p align="center">
   <img src="docs/window.png" width="860" alt="The Repo Status window with four made-up repos: one clear, one with a pull request to merge, one with failing CI, one private">
 </p>
 
